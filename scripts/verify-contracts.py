@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs" / "reference"
 
 COMPONENTS = {
-    "eutopia-web": "web",
+    "eutopia-ui-server": "ui-server",
 }
 
 DOCUMENTS = sorted(COMPONENTS.values())
@@ -92,28 +92,28 @@ def test_no_private_topology() -> None:
 
 def test_the_server_is_a_separate_process() -> None:
     """The interface server does not sit inside the harness."""
-    text = read(DOCS / "web.md").lower()
+    text = read(DOCS / "ui-server.md").lower()
     check("the server is stated to be a separate process",
           "separate process" in text or "does not sit inside" in text)
 
 
 def test_the_server_decides_nothing() -> None:
     """An approval, a cancellation, a session switch originate from the user."""
-    text = read(DOCS / "web.md").lower()
+    text = read(DOCS / "ui-server.md").lower()
     check("the server is stated to decide nothing for the user",
           "decides nothing for the user" in text)
 
 
 def test_the_interface_infers_nothing() -> None:
     """A state shown without the harness having said it is a claim nobody made."""
-    text = read(DOCS / "web.md").lower()
+    text = read(DOCS / "ui-server.md").lower()
     check("the interface is stated to infer no state beyond the stream",
           "infers no state" in text or "guesses is an interface that lies" in text)
 
 
 def test_no_back_door() -> None:
     """A missing capability is a protocol gap, never a back door."""
-    text = read(DOCS / "web.md").lower()
+    text = read(DOCS / "ui-server.md").lower()
     check("a missing capability is stated to be a protocol gap, not a back door",
           "back door" in text and "add the protocol" in text)
 

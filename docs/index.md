@@ -4,7 +4,7 @@ Server-side rendering plus a real-time channel — the browser client for Eutopi
 
 | Component | Responsibility |
 |:--|:--|
-| [`eutopia-web`](reference/web.md) | Server-side rendering plus a real-time channel |
+| [`eutopia-ui-server`](reference/ui-server.md) | Server-side rendering plus a real-time channel |
 
 An interface is a client, not part of the harness process. It connects through the
 protocol, on equal footing with a command-line client, and it cannot bypass it. The server

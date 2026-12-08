@@ -7,7 +7,7 @@ to the browser.
 An interface is a client, not part of the harness process. It connects through the
 protocol on equal footing with a command-line client, and it cannot bypass it.
 
-`eutopia-web` is the component this repository ships.
+`eutopia-ui-server` is the component this repository ships.
 
 ## Scope
 

@@ -22,7 +22,7 @@
 (define (expect name thunk)
   (check-that name (thunk)))
 
-;;; --- web.md ------------------------------------------------------------
+;;; --- ui-server.md ------------------------------------------------------------
 ;;; "It does not sit inside the harness."
 (expect "web: the interface server does not sit inside the harness"
         (lambda () (not (defined? 'web-server-in-harness))))

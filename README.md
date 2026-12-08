@@ -9,7 +9,7 @@ protocol on equal footing with a command-line client, and it cannot bypass it.
 
 | Component | Responsibility |
 |:--|:--|
-| `eutopia-web` | Server-side rendering plus a real-time channel |
+| `eutopia-ui-server` | Server-side rendering plus a real-time channel |
 
 The contract for this component is in [`docs/reference/`](docs/reference/), in English and
 Chinese, with a record that keeps the two sides in step.
@@ -24,6 +24,6 @@ Eutopia 的浏览器客户端：服务端渲染加一条实时通道。界面服
 
 | 组件 | 职责 |
 |:--|:--|
-| `eutopia-web` | 服务端渲染加一条实时通道 |
+| `eutopia-ui-server` | 服务端渲染加一条实时通道 |
 
 本组件的契约在 [`docs/reference/`](docs/reference/)，中英双语，并有记录文件保持两侧同步。

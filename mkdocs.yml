@@ -1,6 +1,6 @@
-site_name: eutopia-web
+site_name: eutopia-ui-server
 site_description: Server-side rendering plus a real-time channel — the browser client for Eutopia.
-repo_url: https://github.com/Astra-Lab-Group/eutopia-web
+repo_url: https://github.com/Astra-Lab-Group/eutopia-ui-server
 
 theme:
   name: material
@@ -18,8 +18,8 @@ nav:
       - English: index.md
       - 中文: index.zh.md
   - Reference:
-      - Server-side rendering and a real-time channel: reference/web.md
-      - 服务端渲染与实时通道 (中文): reference/web.zh.md
+      - Server-side rendering and a real-time channel: reference/ui-server.md
+      - 服务端渲染与实时通道 (中文): reference/ui-server.zh.md
 
 markdown_extensions:
   - admonition

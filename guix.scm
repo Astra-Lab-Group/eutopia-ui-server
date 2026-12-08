@@ -10,7 +10,7 @@
              (gnu packages version-control))
 
 (package
-  (name "eutopia-web-dev")
+  (name "eutopia-ui-server-dev")
   (version "0.1.0")
   (source #f)
   (build-system trivial-build-system)
@@ -19,11 +19,11 @@
      (begin
        (mkdir #$output)
        #t)))
-  (synopsis "Development environment for eutopia-web")
+  (synopsis "Development environment for eutopia-ui-server")
   (description
    "Provides Guile, Python and MkDocs so the documents can be checked.")
   (license license:agpl3+)
-  (home-page "https://github.com/Astra-Lab-Group/eutopia-web")
+  (home-page "https://github.com/Astra-Lab-Group/eutopia-ui-server")
   (inputs
    `(("guile" ,guile-3.0)
      ("python" ,python)

@@ -1,11 +1,11 @@
-# Bilingual-pair consistency record for web.md.
+# Bilingual-pair consistency record for ui-server.md.
 # Keyed by heading POSITION (1-based ordinals), because a translated
 # heading does not share a slug. The trailing comment names the English
 # section, for a reader. Re-record with:
 #   python3 scripts/verify-pairing.py --write
 /1:  # Server-side rendering plus a real-time channel
-  en: 1b3e90715dc6fd38
-  zh: 4f2d4133190fc33d
+  en: 967eea5b6b369a5f
+  zh: 53f9a8e5faa15c42
 /2/2:  # Server-side rendering plus a real-time channel › Scope
   en: 5375bb2e674d1202
   zh: 0792539199e61f7d

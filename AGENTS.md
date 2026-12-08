@@ -5,7 +5,7 @@ do a task.
 
 ## What this repository is
 
-`eutopia-web` — server-side rendering plus a real-time channel. The browser client for
+`eutopia-ui-server` — server-side rendering plus a real-time channel. The browser client for
 Eutopia, and the interface code the desktop build reuses.
 
 The design this implements is [Eutopia's architecture](https://github.com/Astra-Lab-Group/eutopia).

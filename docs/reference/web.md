@@ -1,0 +1,82 @@
+# Server-side rendering plus a real-time channel
+
+The browser client for Eutopia. The interface server turns protocol messages into
+interface state, holds one or more sessions with the harness, and pushes streaming updates
+to the browser.
+
+An interface is a client, not part of the harness process. It connects through the
+protocol on equal footing with a command-line client, and it cannot bypass it.
+
+`eutopia-web` is the component this repository ships.
+
+## Scope
+
+This document covers what the interface server is, what it may and may not do, and where
+its boundary lies. It does not describe how an interface is implemented, and it does not
+cover visual design — the choice of framework, of rendering strategy and of styling is an
+implementation decision, not a contract. It does not cover the protocol it speaks, which
+belongs to the protocol repository, nor the desktop shell that carries this code, which is
+`eutopia-desktop`.
+
+## The server is a separate process
+
+It does not sit inside the harness. It reaches the harness through the protocol, the same
+way a command-line client does.
+
+| Does | Does not |
+|:--|:--|
+| Turns protocol messages into interface state | Read the harness's internal state |
+| Holds one or more sessions with the harness | Decide anything on the harness's behalf |
+| Pushes streaming updates to the browser | Cache data — it becomes a second source of truth |
+
+**The server decides nothing for the user.** An approval, a cancellation, a session switch
+— each originates from the user, passes through the server, and reaches the harness.
+
+**A cache is a second source of truth.** Two sources of truth disagree, and the one the
+user is looking at is not necessarily the one the harness holds.
+
+## The interface infers no state beyond the stream
+
+It displays what the harness pushes. A "thinking" indicator the interface invents is not
+part of the protocol, and neither is any other state the harness did not send.
+
+**An interface that guesses is an interface that lies.** A state shown without the harness
+having said it is a claim about the harness that nobody made.
+
+## A missing capability is a protocol gap
+
+An interface that needs something the protocol does not carry has two routes:
+
+| Route | Method |
+|:--|:--|
+| Correct | Add a method to the protocol |
+| Forbidden | Read the harness's internal state |
+
+**The second is forbidden outright.** A feature that can only be built through a back door
+means the protocol is missing a capability. Add the protocol, not the back door.
+
+## The desktop build shares this code
+
+The desktop client differs from the web client only in its shell: a host that provides a
+window and local file access. It is not a second interface implementation, so a change
+here reaches the desktop too.
+
+## What this component does not decide
+
+It does not decide which instance, model or identity a session uses — those are values the
+composition carries, and the server passes them on.
+
+It does not decide what a user may do. Whether an approval is required, and of whom, is
+the execution layer's question; the server presents what the harness asks and returns what
+the user chose.
+
+## Composition
+
+`web` is named in the composition alongside the instance it talks to, so a deployment
+reached only through a command line or a protocol surface carries no interface server.
+
+## The obligation it carries
+
+The layer this belongs to is necessary: a complete agent can be reached from a browser.
+`web` ships with the harness, and it has no "disabled" configuration — a deployment that
+runs no browser client names no server, rather than switching the component off.

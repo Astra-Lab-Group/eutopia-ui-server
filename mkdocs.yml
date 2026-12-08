@@ -1,0 +1,31 @@
+site_name: eutopia-web
+site_description: Server-side rendering plus a real-time channel — the browser client for Eutopia.
+repo_url: https://github.com/Astra-Lab-Group/eutopia-web
+
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle: {icon: material/brightness-7, name: Switch to dark mode}
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle: {icon: material/brightness-4, name: Switch to light mode}
+  features: [navigation.sections, navigation.top, content.code.copy]
+
+nav:
+  - Home:
+      - English: index.md
+      - 中文: index.zh.md
+  - Reference:
+      - Server-side rendering and a real-time channel: reference/web.md
+      - 服务端渲染与实时通道 (中文): reference/web.zh.md
+
+markdown_extensions:
+  - admonition
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true

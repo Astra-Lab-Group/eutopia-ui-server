@@ -1,0 +1,38 @@
+# Bilingual-pair consistency record for slots.md.
+# Keyed by heading POSITION (1-based ordinals), because a translated
+# heading does not share a slug. The trailing comment names the English
+# section, for a reader. Re-record with:
+#   python3 scripts/verify-pairing.py --write
+/1:  # Slots
+  en: 4f795279260b89c0
+  zh: b2f246237e4a63ec
+/2/2:  # Slots › Scope
+  en: 84fa3dd30eca686a
+  zh: 905f211a20722e9f
+/3/3:  # Slots › A slot has a name, a cardinality and a scope
+  en: 9048ff1b2324a9a0
+  zh: c01864400aa2f9cc
+/3/4/4:  # Slots › A slot has a name, a cardinality and a scope › Cardinality
+  en: 9f3f1092ffb6c967
+  zh: 3e7af301a8cae3e3
+/3/5/5:  # Slots › A slot has a name, a cardinality and a scope › Scope
+  en: c9d11f10c675ce9e
+  zh: f2bd83ccffe9e831
+/3/6/6:  # Slots › A slot has a name, a cardinality and a scope › Kind
+  en: afb8aabc55e5debd
+  zh: bec59b728bdef82f
+/4/4:  # Slots › A contribution fills one slot
+  en: e5836dde80b2c903
+  zh: dc5c4a718242f214
+/5/5:  # Slots › What a contribution receives
+  en: 6bbd2a4bd2a6efc4
+  zh: 24b2998d85ece36e
+/6/6:  # Slots › A page is a keyed entry of `main`
+  en: ed1df4431aa9d01a
+  zh: 26fa65ce5d727ab4
+/7/7:  # Slots › Settings are sections of one list
+  en: c4f9c44b78ed7d45
+  zh: a45c4a0c84b79243
+/8/8:  # Slots › What this contract does not do
+  en: cde5dc962542df4c
+  zh: c0775b4b6efe2d6c

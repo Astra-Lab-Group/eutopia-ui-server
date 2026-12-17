@@ -13,20 +13,23 @@
   en: 7824ab4fc209bffa
   zh: 0cca38907109da70
 /4/4:  # Server-side rendering plus a real-time channel › The interface infers no state beyond the stream
-  en: f9856cfca8763c33
-  zh: 7d6a4815c2d9e8fa
-/5/5:  # Server-side rendering plus a real-time channel › A missing capability is a protocol gap
+  en: 3c277afc3154e069
+  zh: 6f33b2e0eb4275a1
+/5/5:  # Server-side rendering plus a real-time channel › One tab is one connection
+  en: d9bdd884cc68b345
+  zh: 259945edde877019
+/6/6:  # Server-side rendering plus a real-time channel › A missing capability is a protocol gap
   en: 9a2cb5daab898b86
   zh: 3ee1d2cd1c0ff4a5
-/6/6:  # Server-side rendering plus a real-time channel › The desktop build shares this code
+/7/7:  # Server-side rendering plus a real-time channel › The desktop build shares this code
   en: 36595ccedf8b94b2
   zh: 708ab31f3364a0f8
-/7/7:  # Server-side rendering plus a real-time channel › What this component does not decide
+/8/8:  # Server-side rendering plus a real-time channel › What this component does not decide
   en: 6b3fef1f37ef98bd
   zh: 1dfc4d0e00b28eac
-/8/8:  # Server-side rendering plus a real-time channel › Composition
+/9/9:  # Server-side rendering plus a real-time channel › Composition
   en: 9799f9724c377e9e
   zh: a78a5e8287320561
-/9/9:  # Server-side rendering plus a real-time channel › The obligation it carries
+/10/10:  # Server-side rendering plus a real-time channel › The obligation it carries
   en: eab193330125b61e
   zh: a67d2be056e4abe0

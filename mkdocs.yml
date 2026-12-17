@@ -20,6 +20,8 @@ nav:
   - Reference:
       - Server-side rendering and a real-time channel: reference/ui-server.md
       - 服务端渲染与实时通道 (中文): reference/ui-server.zh.md
+      - Slots: reference/slots.md
+      - 槽位 (中文): reference/slots.zh.md
 
 markdown_extensions:
   - admonition

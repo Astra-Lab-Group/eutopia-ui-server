@@ -10,7 +10,8 @@
 ;;; what is absent rather than pretending to pass.
 
 (use-modules (srfi srfi-1)
-             (srfi srfi-64))
+             (srfi srfi-64)
+             (eutopia web))
 
 (define failures 0)
 (define (check-that who ok)
@@ -75,6 +76,70 @@
 (expect "the interface bypasses no protocol"
         (lambda () (not (defined? 'web-bypass-protocol))))
 
+;;; --- the server as a state machine over the protocol ----------------------------
+;;; ui-server.md: "Turns protocol messages into interface state ... Pushes streaming updates
+;;; to the browser ... The server keeps the interface's own state — the tab table, where the
+;;; user last read, an unread count."
+
+(use-modules (ice-9 format) (ice-9 ports))
+
+;; A JSON-RPC reply line the fake harness sends back for one call.
+(define (fake-reply id result-json)
+  (string-append "{\"jsonrpc\":\"2.0\",\"id\":" (number->string id)
+                 ",\"result\":" result-json "}\n"))
+
+(define (state-with-reply reply)
+  (let ((out (open-output-string)))
+    (make-web-state (open-input-string reply) out)))
+
+(expect "the server turns a protocol reply into the sessions list it answers"
+        (lambda ()
+          (let ((state (state-with-reply
+                        (fake-reply 1 "[{\"internal\":\"session-1\"}]"))))
+            (equal? (web-session-list state)
+                    (list (list (cons "internal" "session-1")))))))
+
+(expect "the server keeps the interface's own state: where the user last read"
+        (lambda ()
+          (let* ((state (state-with-reply ""))
+                 (handler (web-state-handler state)))
+            (call-with-values
+                (lambda () (handler "POST" "/api/seen" ""
+                                    "{\"session\":\"s1\",\"cursor\":\"e9\"}"))
+              (lambda (status headers body)
+                (and (= status 200)
+                     (equal? (web-last-seen state) (list (cons "s1" "e9")))))))))
+
+(expect "the server names the routes it serves"
+        (lambda ()
+          (and (member "/events" (web-routes))
+               (member "/api/sessions" (web-routes))
+               (member "/api/rpc" (web-routes)))))
+
+(expect "an SSE subscriber receives the event the harness pushed"
+        (lambda ()
+          (let* ((state (state-with-reply ""))
+                 (got '()))
+            (web-subscribe! state "s1" (lambda (event) (set! got (cons event got))))
+            (web-dispatch-notification
+             state (list (cons "method" "session/update")
+                         (cons "params" (list (cons "session" "s1")
+                                              (cons "kind" "message")
+                                              (cons "seq" 1)))))
+            (and (= (length got) 1)
+                 (equal? (assoc-ref (car got) 'method) "session/update")))))
+
+(expect "the server does not hand one session's event to another session's subscriber"
+        (lambda ()
+          (let* ((state (state-with-reply ""))
+                 (a '()) (b '()))
+            (web-subscribe! state "s1" (lambda (event) (set! a (cons event a))))
+            (web-subscribe! state "s2" (lambda (event) (set! b (cons event b))))
+            (web-dispatch-notification
+             state (list (cons "method" "session/update")
+                         (cons "params" (list (cons "session" "s1") (cons "kind" "message")))))
+            (and (= (length a) 1) (null? b)))))
+
 (format #t "~%passed: ~a  failed: ~a~%"
-        (- 12 failures) failures)
+        (- 17 failures) failures)
 (exit (if (zero? failures) 0 1))

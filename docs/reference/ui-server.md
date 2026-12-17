@@ -43,6 +43,19 @@ part of the protocol, and neither is any other state the harness did not send.
 **An interface that guesses is an interface that lies.** A state shown without the harness
 having said it is a claim about the harness that nobody made.
 
+**What the server derives from the stream is a projection, not an invention.** A status dot —
+working, needs-input, unread — is computed from what arrived; a state nothing said is a guess.
+
+## One tab is one connection
+
+**Each browser tab is a connection of its own to the harness.** A second tab on the same
+session is a second client, so the session's ownership rules apply between them: one holds
+the turn, the other observes, and a refusal names the holder.
+
+**The server keeps the interface's own state** — the tab table, where the user last read, an
+unread count. That is the user's view, not the harness's state, and it is the one thing the
+server stores.
+
 ## A missing capability is a protocol gap
 
 An interface that needs something the protocol does not carry has two routes:

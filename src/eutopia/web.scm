@@ -26,7 +26,7 @@
             make-web-state web-state-handler
             web-last-seen web-subscribers web-state-input web-state-output
             web-subscribe! web-unsubscribe! web-dispatch-notification
-            web-routes web-serve web-server
+            web-routes web-serve web-server web-handle-connection
             web-session-list web-session-prompt web-session-attach
             web-session-history web-session-answer web-session-models
             web-session-select-model
@@ -350,56 +350,58 @@ the attach returns: `items`, `cursor`, `has_more`, `seq`."
       "")
      "</ul><script type=\"module\" src=\"/app.js\"></script></body></html>")))
 
+(define (web-handle-connection state p)
+  "Serve one accepted connection. A held event stream blocks only this thread: the accept
+loop goes on, so a tab's stream never stops another tab's requests."
+  (define (hold-events sid)
+    (format p "HTTP/1.1 200 OK\r\n")
+    (format p "Content-Type: text/event-stream\r\n")
+    (format p "Cache-Control: no-cache\r\n")
+    (format p "Connection: keep-alive\r\n\r\n")
+    (force-output p)
+    (let ((sub (lambda (event)
+                 (catch #t
+                   (lambda ()
+                     (format p "event: ~a\ndata: ~a\n\n"
+                             (assoc-ref event 'method)
+                             (scm->json-string (assoc-ref event 'params)))
+                     (force-output p))
+                   (lambda (k . a) #f)))))
+      (web-subscribe! state sid sub)
+      ;; Block until the client goes away: read blocks until EOF.
+      (read-line p)
+      (web-unsubscribe! state sid sub)))
+  (catch #t
+    (lambda ()
+      (call-with-values (lambda () (web-parse-request p))
+        (lambda (method path query headers body)
+          (cond
+           ((and (string=? method "GET") (string=? path "/events"))
+            (hold-events (or (and (string-index query #\=)
+                                  (substring query (+ 1 (string-index query #\=))))
+                             #f)))
+           (else
+            (call-with-values
+                (lambda () ((web-state-handler state) method path query body))
+              (lambda (status hdrs rbody)
+                (web-http-response p status
+                                   (cons (cons "Content-Type" "application/json") hdrs)
+                                   rbody))))))))
+    (lambda (key . args) #f))
+  (catch #t (lambda () (close-port p)) (lambda (k . a) #f)))
+
 (define (web-serve state port)
-  "Serve the interface on PORT (127.0.0.1 only)."
+  "Serve the interface on PORT (127.0.0.1 only). Each connection runs in its own thread, so a
+held event stream blocks nobody else."
   (let ((sock (socket AF_INET SOCK_STREAM 0)))
     (setsockopt sock SOL_SOCKET SO_REUSEADDR 1)
     (bind sock AF_INET INADDR_LOOPBACK port)
-    (listen sock 16)
+    (listen sock 64)
     (let loop ()
       (let ((client (accept sock)))
         (let ((p (car client)))
-          (catch #t
-            (lambda ()
-              (call-with-values (lambda () (web-parse-request p))
-                (lambda (method path query headers body)
-                  (cond
-                   ;; the event stream: subscribe and hold the connection open
-                   ((and (string=? method "GET") (string=? path "/events"))
-                    (let* ((sid (and (string-index query #\=)
-                                     (substring query (+ 1 (string-index query #\=))))))
-                      (format p "HTTP/1.1 200 OK\r\n")
-                      (format p "Content-Type: text/event-stream\r\n")
-                      (format p "Cache-Control: no-cache\r\n")
-                      (format p "Connection: keep-alive\r\n\r\n")
-                      (force-output p)
-                      (let ((sub (lambda (event)
-                                   (catch #t
-                                     (lambda ()
-                                       (format p "event: ~a\ndata: ~a\n\n"
-                                               (assoc-ref event 'method)
-                                               (scm->json-string (assoc-ref event 'params)))
-                                       (force-output p))
-                                     (lambda (k . a) #f)))))
-                        (web-subscribe! state (or sid #f) sub)
-                        ;; Block until the client goes away: read blocks until EOF.
-                        (let ((line (read-line p)))
-                          (web-unsubscribe! state (or sid #f) sub)
-                          (close-port p)
-                          (loop)))))
-                   (else
-                    (call-with-values
-                        (lambda () ((web-state-handler state) method path query body))
-                      (lambda (status hdrs rbody)
-                        (web-http-response p status
-                                           (cons (cons "Content-Type" "application/json")
-                                                 hdrs)
-                                           rbody)))
-                    (close-port p)
-                    (loop))))))
-            (lambda (key . args)
-              (catch #t (lambda () (close-port p)) (lambda (k . a) #f))
-              (loop))))))))
+          (call-with-new-thread (lambda () (web-handle-connection state p)))
+          (loop))))))
 
 (define (web-server state port)
   "Start the interface server in a thread. Answers the thread."

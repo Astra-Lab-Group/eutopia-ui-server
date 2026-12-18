@@ -140,6 +140,48 @@
                          (cons "params" (list (cons "session" "s1") (cons "kind" "message")))))
             (and (= (length a) 1) (null? b)))))
 
+;;; ui-server.md §One held connection is not a stopped server: a held event stream blocks
+;;; nobody else. A held stream's connection sits in its own thread, so another connection's
+;;; request is answered while it is open.
+
+(use-modules (ice-9 threads))
+
+(define (tcp-connect port)
+  "A connected socket to 127.0.0.1:PORT."
+  (let ((s (socket AF_INET SOCK_STREAM 0)))
+    (connect s AF_INET (inet-pton AF_INET "127.0.0.1") port)
+    s))
+
+(define (read-all port)
+  "Everything PORT has, without blocking forever: a short timeout."
+  (let ((out ""))
+    (let loop ((n 0))
+      (let ((c (catch #t (lambda () (with-input-from-port port (lambda () (read-char))))
+                        (lambda (k . a) #f))))
+        (cond ((or (eof-object? c) (not c) (> n 2000)) out)
+              (else (set! out (string-append out (string c))) (loop (+ n 1))))))))
+
+(expect "a held event stream does not block another connection's request"
+        (lambda ()
+          (let* ((state (state-with-reply (fake-reply 1 "[{\"internal\":\"s1\"}]")))
+                 (port 18271))
+            (web-server state port)
+            (sleep 1)
+            ;; connection A: an event stream that stays open
+            (let ((a (tcp-connect port)))
+              (display "GET /events?session=s1 HTTP/1.1\r\nHost: x\r\n\r\n" a)
+              (force-output a)
+              (sleep 1)
+              ;; connection B: a plain request while A is held
+              (let ((b (tcp-connect port)))
+                (display "GET /api/sessions HTTP/1.1\r\nHost: x\r\n\r\n" b)
+                (force-output b)
+                (let ((reply (read-all b)))
+                  (close-port b)
+                  (close-port a)
+                  (and (string? reply) (string-contains reply "s1"))))))))
+
+
 (format #t "~%passed: ~a  failed: ~a~%"
-        (- 17 failures) failures)
+        (- 18 failures) failures)
 (exit (if (zero? failures) 0 1))

@@ -46,6 +46,15 @@ having said it is a claim about the harness that nobody made.
 **What the server derives from the stream is a projection, not an invention.** A status dot —
 working, needs-input, unread — is computed from what arrived; a state nothing said is a guess.
 
+## One held connection is not a stopped server
+
+**A streaming connection must not block the others.** One tab's event stream is held open for
+as long as the tab lives; every other request — another tab's stream, a route call, a page
+load — is served while it is held.
+
+**Requests are served concurrently, not one after another.** A request that reads a page or
+answers a route does not wait for an unrelated stream to close.
+
 ## One tab is one connection
 
 **Each browser tab is a connection of its own to the harness.** A second tab on the same

@@ -121,9 +121,12 @@ sidebar draws; a `main` key has a row there, and choosing the row selects the pa
 namespace of configuration: a general section, a models section, a section per plugin that
 owns settings.
 
-**A section reads and writes through the configuration, not through a protocol call.** Settings
-are the deployment's own document; the surface edits it as data and does not invent a second
-store for it.
+**A section's deployment fields read and write through the configuration contract.**
+`config/describe` and `config/set`, defined in the core repository's Configuration
+document, are the one place the deployment's own document is read or changed; the section
+asks the interface server's proxy of those methods and invents no second store for them.
+Interface settings — theme, view state, renderer preference — are the interface server's
+own, and are not deployment configuration.
 
 ## What this contract does not do
 

@@ -116,6 +116,18 @@
                (member "/api/sessions" (web-routes))
                (member "/api/rpc" (web-routes)))))
 
+;; webui.md §Settings show the deployment's configuration: the settings surface reaches the
+;; configuration through the protocol's own two methods, proxied by the server. The server
+;; keeps no copy — the answer is whatever the harness answered to config/describe.
+(expect "a config/describe call through the proxy answers what the harness answered"
+        (lambda ()
+          (let* ((state (state-with-reply
+                         (fake-reply 1 "{\"components\":[{\"id\":\"llm\"}]}")))
+                 (reply (web-json-call state "config/describe" '())))
+            (and (equal? (assoc-ref reply "components")
+                         (list (list (cons "id" "llm"))))
+                 #t))))
+
 (expect "an SSE subscriber receives the event the harness pushed"
         (lambda ()
           (let* ((state (state-with-reply ""))

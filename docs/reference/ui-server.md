@@ -46,6 +46,22 @@ having said it is a claim about the harness that nobody made.
 **What the server derives from the stream is a projection, not an invention.** A status dot —
 working, needs-input, unread — is computed from what arrived; a state nothing said is a guess.
 
+## It speaks the protocol's own wire
+
+**The harness connection is one XML document per message.** The method's name is the element,
+`id` the only attribute, every parameter and result field a child element — the transport
+[Protocol](https://github.com/Astra-Lab-Group/eutopia/blob/master/docs/reference/protocol.md)
+fixes. The server writes a request document and answers the reply carrying the same `id`;
+the browser's routes speak JSON to the browser and XML to the harness, never the reverse.
+
+**A connection starts with `hello`.** The first call on the connection sends it — the wire's
+version, the kind `ui-server`, the capability set — and the server's own `hello` is what makes
+the connection usable: a method sent before it is refused as a protocol error.
+
+**A notification names the session it is about.** A `session-update` is handed to the
+subscribers of the session its `session` child names; where it names none, to all of them. A
+`session-request` is the same shape and reaches the same subscribers.
+
 ## One held connection is not a stopped server
 
 **A streaming connection must not block the others.** One tab's event stream is held open for

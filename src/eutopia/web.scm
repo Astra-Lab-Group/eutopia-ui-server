@@ -13,6 +13,7 @@
 (define-module (eutopia web)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-9)
+  #:use-module (srfi srfi-19)
   #:use-module (ice-9 format)
   #:use-module (ice-9 rdelim)
   #:use-module (ice-9 binary-ports)
@@ -20,6 +21,7 @@
   #:use-module (ice-9 textual-ports)
   #:use-module (ice-9 threads)
   #:use-module (ice-9 match)
+  #:use-module (sxml simple)
   #:use-module (json)
   #:export (component-provides component-version
             web-handle-request web-http-response web-parse-request
@@ -30,38 +32,147 @@
             web-session-list web-session-prompt web-session-attach
             web-session-history web-session-answer web-session-models
             web-session-select-model
-            read-json-line write-json-line web-start-reader!
+            read-document write-document new-id
+            web-start-reader!
             web-json-call web-client-call))
 
 (define (component-provides) '(eutopia-ui-server))
-(define (component-version) "0.2.0")
+(define (component-version) "0.3.0")
 
 ;;; ---------------------------------------------------------------------------
-;;; The harness connection: one JSON-RPC line in, one out
+;;; The harness connection: one XML document in, one out
 ;;; ---------------------------------------------------------------------------
 ;;;
 ;;; The harness is a protocol host on the other end of a port pair (stdio of the harness
 ;;; process, when the server spawns it). This is a client of the direct wire: it sends a
 ;;; method and waits for the reply with the same id, and hands notifications to whoever is
 ;;; listening for that session's updates.
+;;;
+;;; protocol.md §Transport: one message is one complete XML document; the method's name is
+;;; its element, `id` the only attribute, every parameter and result field a child element
+;;; (kebab-case). A list is repeated <item> elements.
 
-(define (read-json-line port)
-  "One JSON value from PORT, or #f at end of input."
-  (let loop ()
-    (let ((line (read-line port)))
-      (cond ((eof-object? line) #f)
-            ((string-null? (string-trim-both line)) (loop))
-            (else (catch #t (lambda () (json->value (json-string->scm line)))
-                         (lambda (key . args) (loop))))))))
+(define *namespace* "https://eutopia.harness/ui-protocol/v0.0.1")
 
-(define (json->value value)
-  "guile-json parses a JSON array as a vector; this turns arrays into lists so a caller sees
-plain lists everywhere."
-  (cond ((vector? value) (map json->value (vector->list value)))
-        ((and (list? value) (every pair? value))
-         (map (lambda (p) (cons (car p) (json->value (cdr p)))) value))
-        ((pair? value) (cons (json->value (car value)) (json->value (cdr value))))
-        (else value)))
+(define (kebab name)
+  "A field name as the element name the document writes: camelCase to kebab-case."
+  (let* ((s (if (symbol? name) (symbol->string name) name))
+         (out '()))
+    (string-for-each
+     (lambda (c)
+       (if (char-upper-case? c)
+           (set! out (cons (char-downcase c) (cons #\- out)))
+           (set! out (cons c out))))
+     s)
+    (list->string (reverse out))))
+
+(define (case-fold name)
+  "An element name as the field a caller reads: kebab-case to camelCase."
+  (let* ((s (if (symbol? name) (symbol->string name) name))
+         (parts (string-split s #\-)))
+    (if (null? parts)
+        s
+        (string-append (car parts)
+                       (string-concatenate
+                        (map (lambda (p)
+                               (if (string-null? p) p
+                                   (string-append (string (char-upcase (string-ref p 0)))
+                                                  (substring p 1))))
+                             (cdr parts)))))))
+
+(define (strip-namespace sxml)
+  "Strip this vocabulary's namespace prefix from every element name xml->sxml produced."
+  (define (strip-name n)
+    (if (symbol? n)
+        (let* ((s (symbol->string n))
+               (pre (string-append *namespace* ":")))
+          (if (string-prefix? pre s)
+              (string->symbol (substring s (string-length pre)))
+              n))
+        n))
+  (define (walk x)
+    (cond ((not (pair? x)) x)
+          ((eq? (car x) '@) x)
+          (else (cons (strip-name (car x)) (map walk (cdr x))))))
+  (map walk (if (and (pair? sxml) (eq? (car sxml) '*TOP*)) (cdr sxml) (list sxml))))
+
+(define (read-document port)
+  "One complete document from PORT as a stripped SXML element, or #eof.
+   xml->sxml stops at the root element's close, so a stream of documents reads one at a time."
+  (if (eof-object? (lookahead-char port))
+      (eof-object)
+      (let ((doc (catch #t (lambda () (xml->sxml port #:trim-whitespace? #t))
+                        (lambda (key . args) #f))))
+        (cond ((eof-object? doc) doc)
+              ((not doc) #f)
+              (else (car (strip-namespace doc)))))))
+
+(define (attrs-of element)
+  "The `(@ (name value) ...)` attribute list of ELEMENT as an alist of symbols, or ()."
+  (let ((p (and (pair? (cdr element)) (pair? (cadr element)) (eq? (car (cadr element)) '@))))
+    (if p
+        (map (lambda (a)
+               (cons (car a) (if (pair? (cdr a)) (cadr a) "")))
+             (cdr (cadr element)))
+        '())))
+
+(define (children-of element)
+  "ELEMENT's children with its attribute list removed."
+  (let ((rest (cdr element)))
+    (if (and (pair? rest) (pair? (car rest)) (eq? (car (car rest)) '@))
+        (cddr element)
+        rest)))
+
+(define (document-value element)
+  "An SXML element as the value a caller reads: an alist of (camelCase-key . value).
+   A list of repeated <item> children is a Scheme list; a scalar's text is its string."
+  (let ((kids (children-of element)))
+    (cond
+     ((null? kids) "")
+     ((every (lambda (c) (and (pair? c) (eq? (car c) 'item))) kids)
+      (map document-value kids))
+     ((every (lambda (c) (and (pair? c) (symbol? (car c)))) kids)
+      (map (lambda (c)
+             (cons (case-fold (car c)) (document-value c)))
+           kids))
+     (else (apply string-append
+                  (map (lambda (c) (if (string? c) c (document-value c))) kids))))))
+
+(define (wire-value v)
+  "A value as the wire writes it: text, a number as its digits, a boolean as true/false."
+  (cond ((string? v) v)
+        ((number? v) (number->string v))
+        ((boolean? v) (if v "true" "false"))
+        ((symbol? v) (symbol->string v))
+        (else v)))
+
+(define (wire-inner v)
+  "VALUE as the children the document writes: an alist becomes child elements, a list
+   repeated <item> elements, a scalar its text."
+  (cond
+   ((and (pair? v) (every (lambda (p) (and (pair? p) (or (symbol? (car p)) (string? (car p))))) v))
+    (map (lambda (p)
+           (list (string->symbol (kebab (car p))) (wire-inner (cdr p))))
+         v))
+   ((list? v) (map (lambda (x) (list 'item (wire-inner x))) v))
+   (else (wire-value v))))
+
+(define (write-document port element)
+  "Write one complete XML document on PORT: ELEMENT as (`(name (@ (id ...))) . children)."
+  (sxml->xml element port)
+  (force-output port))
+
+(define (new-id)
+  "A fresh protocol id: <YYYYMMDD>_<16 hex>, a UTC date, an underscore, sixteen hex digits."
+  (let* ((d (current-date 0))
+         (day (string-pad (number->string (date-year d)) 4 #\0))
+         (mon (string-pad (number->string (date-month d)) 2 #\0))
+         (dom (string-pad (number->string (date-day d)) 2 #\0))
+         (hex "0123456789abcdef"))
+    (let loop ((n 16) (acc '()))
+      (if (zero? n)
+          (string-append day mon dom "_" (list->string acc))
+          (loop (- n 1) (cons (string-ref hex (random 16)) acc))))))
 
 (define (json-output value)
   "VALUE in the shape guile-json serialises: an object stays an alist, an array becomes a
@@ -81,18 +192,13 @@ converted the same way."
         ((pair? value) (cons (json-output (car value)) (json-output (cdr value))))
         (else value)))
 
-(define (write-json-line port value)
-  (display (scm->json-string (json-output value)) port)
-  (newline port)
-  (force-output port))
-
 (define-record-type <web-state>
-  (make-web-state-raw in out next-id reply-lock tabs last-seen subscribers replies reader)
+  (make-web-state-raw in out next-id reply-lock tabs last-seen subscribers replies reader greeted)
   web-state?
   ;; the harness connection
   (in web-state-in)
   (out web-state-out)
-  ;; next JSON-RPC id
+  ;; the wire id of the last request sent
   (next-id web-state-next-id set-web-state-next-id!)
   (reply-lock web-state-lock)
   ;; the interface's own state: tabs, and where the user last read (last_seen)
@@ -102,11 +208,15 @@ converted the same way."
   (subscribers web-state-subscribers set-web-state-subscribers!)
   ;; replies that have arrived, waiting for their caller: (id . result)
   (replies web-state-replies set-web-state-replies!)
-  (reader web-state-reader set-web-state-reader!))
+  (reader web-state-reader set-web-state-reader!)
+  ;; whether the connection's hello was answered (protocol.md §Handshake)
+  (greeted web-state-greeted0 set-web-state-greeted!))
+
+(define (web-state-greeted? state) (and (web-state-greeted0 state) #t))
 
 (define (make-web-state in out)
   "A web state over a harness connection."
-  (make-web-state-raw in out 0 (make-mutex) '() '() '() '() #f))
+  (make-web-state-raw in out 0 (make-mutex) '() '() '() '() #f #f))
 
 (define (web-start-reader! state)
   "One reader owns the harness input port. A message with an id becomes a reply a caller is
@@ -117,32 +227,38 @@ waiting on; a notification goes to the subscribers. Started once per state."
      (call-with-new-thread
       (lambda ()
         (let loop ()
-          (let ((msg (read-json-line (web-state-in state))))
-            (when msg
-              (if (and (pair? msg) (assoc-ref msg "id"))
-                  (let ((id (assoc-ref msg "id")))
+          (let ((doc (read-document (web-state-in state))))
+            (when doc
+              (if (and (pair? doc) (assq 'id (attrs-of doc))
+                       (or (assq 'result (children-of doc))
+                           (assq 'error (children-of doc))))
+                  (let* ((id (cdr (assq 'id (attrs-of doc))))
+                         (result (assq 'result (children-of doc)))
+                         (error (assq 'error (children-of doc))))
                     (with-mutex (web-state-lock state)
                       (set-web-state-replies!
-                       state (cons (cons id (assoc-ref msg "result"))
+                       state (cons (cons id
+                                         (if result
+                                             (document-value result)
+                                             (list (cons "error" (document-value error)))))
                                    (web-state-replies state)))))
-                  (web-dispatch-notification state msg))
+                  (web-dispatch-notification state doc))
               (loop)))))))))
 
-(define (web-json-call state method params)
-  "Send one protocol method and wait for its reply. Answers the JSON value of `result`."
+(define (web-send! state method params)
+  "Write one protocol document for METHOD and wait for the reply carrying its id."
   (web-start-reader! state)
   (let* ((lock (web-state-lock state))
-         (id (begin (with-mutex lock
-                      (set-web-state-next-id! state (+ 1 (web-state-next-id state)))
-                      (web-state-next-id state)))))
-    (write-json-line (web-state-out state)
-                     `(("jsonrpc" . "2.0")
-                       ("id" . ,id)
-                       ("method" . ,method)
-                       ("params" . ,(or params '()))))
+         (id (new-id)))
+    (write-document (web-state-out state)
+                    (list (string->symbol (kebab method))
+                          (list '@ (list 'id id) (list 'xmlns *namespace*))
+                          (if (null? (or params '()))
+                              ""
+                              (wire-inner (or params '())))))
     ;; wait for the reader to deliver this id's reply
     (let loop ((tries 0))
-      (let ((p (with-mutex lock (assq id (web-state-replies state)))))
+      (let ((p (with-mutex lock (assoc id (web-state-replies state)))))
         (cond
          (p (with-mutex lock
               (set-web-state-replies!
@@ -152,14 +268,38 @@ waiting on; a notification goes to the subscribers. Started once per state."
          ((> tries 6000) #f)
          (else (usleep 10000) (loop (+ tries 1))))))))
 
-(define (web-dispatch-notification state msg)
-  "A server-to-client message: a session/update or a session/request. Hand it to the
+(define (web-call state method params)
+  "Send one protocol method over the wire and wait for its reply. Answers the value of `result`.
+   A connection starts with a `hello` (protocol.md §Handshake): the first call sends it, and
+   the server's own hello is what makes the connection usable."
+  (unless (web-state-greeted? state)
+    (set-web-state-greeted! state #t)
+    (web-hello! state))
+  (web-send! state method params))
+
+;; The name the routes were written against; a protocol call is a protocol call.
+(define web-json-call web-call)
+
+(define (web-hello! state)
+  "The handshake a connection starts with (protocol.md §Handshake): the client's version,
+kind and capability set; answers the server's own hello as an alist."
+  (web-send! state "hello"
+             (list (cons "protocol" "0.0.1")
+                   (cons "kind" "ui-server")
+                   (cons "capabilities" '("streaming" "tool-calls" "approval"
+                                          "questions" "cancel")))))
+
+(define (web-dispatch-notification state doc)
+  "A server-to-client document: `session-update` or `session-request`. Hand it to the
 subscribers of the session it names; where it names none, to all of them."
-  (let* ((params (assoc-ref msg "params"))
-         (session (and (list? params) (assoc-ref params "session")))
-         (event (list (cons 'method (assoc-ref msg "method"))
+  (let* ((name (symbol->string (car doc)))
+         (method (if (string=? name "session-update") "session/update"
+                     (if (string=? name "session-request") "session/request" name)))
+         (params (document-value doc))
+         (session (and (pair? params) (assoc-ref params "session")))
+         (event (list (cons 'method method)
                       (cons 'params params)
-                      (cons 'id (assoc-ref msg "id")))))
+                      (cons 'id (and (pair? params) (assoc-ref params "id"))))))
     (for-each (lambda (s)
                 (when (or (not session) (equal? (car s) session))
                   ((cdr s) event)))
@@ -205,7 +345,7 @@ subscribers of the session it names; where it names none, to all of them."
 
 (define (web-session-list state)
   "The sessions the harness lists: what the sidebar renders."
-  (web-json-call state "session/list" (list (cons "limit" 100))))
+  (web-json-call state "session-list" (list (cons "limit" 100))))
 
 (define (param-list base optional)
   "BASE as an alist, with each (key . value) of OPTIONAL added when its value is #f.
@@ -218,29 +358,29 @@ Order is the order of the base, then the optional ones."
                  (list (cons "session" session) (cons "limit" limit)
                        (cons "order" (if order order "latest")))
                  (list (cons "cursor" cursor)))))
-    (web-json-call state "session/history" params)))
+    (web-json-call state "session-history" params)))
 
 (define (web-session-prompt state session text mode)
   "A message from the user, with its input mode when one is given."
   (let ((params (if mode
                     (list (cons "session" session) (cons "text" text) (cons "mode" mode))
                     (list (cons "session" session) (cons "text" text)))))
-    (web-json-call state "session/prompt" params)))
+    (web-json-call state "session-prompt" params)))
 
 (define (web-session-answer state session id answer)
   "What the user chose for a session/request: passed back unchanged."
-  (web-json-call state "session/answer"
+  (web-json-call state "session-answer"
                  (list (cons "session" session) (cons "id" id) (cons "answer" answer))))
 
 (define (web-session-models state)
-  (web-json-call state "session/models" '()))
+  (web-json-call state "session-models" '()))
 
 (define (web-session-select-model state session provider model reasoning)
   (let ((params (param-list
                  (list (cons "session" session) (cons "provider" provider)
                        (cons "model" model))
                  (list (cons "reasoning" reasoning)))))
-    (web-json-call state "session/select-model" params)))
+    (web-json-call state "session-select-model" params)))
 
 (define (web-session-attach state session cursor limit order)
   "Subscribe this tab to SESSION's stream through the protocol's attach, and answer the page
@@ -249,7 +389,7 @@ the attach returns: `items`, `cursor`, `has_more`, `seq`."
                  (list (cons "session" session) (cons "limit" limit)
                        (cons "order" (if order order "latest")))
                  (list (cons "cursor" cursor)))))
-    (web-json-call state "session/attach" params)))
+    (web-json-call state "session-attach" params)))
 
 (define (web-state-handler state)
   "The routes, as one procedure of (method path query body) -> (status headers body).

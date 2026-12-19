@@ -55,14 +55,17 @@
 (define *namespace* "https://eutopia.harness/ui-protocol/v0.0.1")
 
 (define (kebab name)
-  "A field name as the element name the document writes: camelCase to kebab-case."
+  "A field name as the element name the document writes: camelCase to kebab-case.
+   A slash is the old spelling of a method's separator; the wire's element name is the
+   dashed form (`session/attach` and `session-attach` are the one element `session-attach`)."
   (let* ((s (if (symbol? name) (symbol->string name) name))
          (out '()))
     (string-for-each
      (lambda (c)
-       (if (char-upper-case? c)
-           (set! out (cons (char-downcase c) (cons #\- out)))
-           (set! out (cons c out))))
+       (cond ((char-upper-case? c)
+              (set! out (cons (char-downcase c) (cons #\- out))))
+             ((char=? c #\/) (set! out (cons #\- out)))
+             (else (set! out (cons c out)))))
      s)
     (list->string (reverse out))))
 

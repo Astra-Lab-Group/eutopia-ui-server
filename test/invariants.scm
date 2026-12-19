@@ -81,23 +81,75 @@
 ;;; to the browser ... The server keeps the interface's own state — the tab table, where the
 ;;; user last read, an unread count."
 
-(use-modules (ice-9 format) (ice-9 ports))
+(use-modules (ice-9 format) (ice-9 ports) (ice-9 threads) (ice-9 textual-ports)
+             (sxml simple))
 
-;; A JSON-RPC reply line the fake harness sends back for one call.
-(define (fake-reply id result-json)
-  (string-append "{\"jsonrpc\":\"2.0\",\"id\":" (number->string id)
-                 ",\"result\":" result-json "}\n"))
+(define *ns* "https://eutopia.harness/ui-protocol/v0.0.1")
 
-(define (state-with-reply reply)
-  (let ((out (open-output-string)))
-    (make-web-state (open-input-string reply) out)))
+;;; A fake harness: the other end of a socket pair. It reads one request document, takes the
+;;; id the request carried, and answers with RESPOND's document carrying that id. The id is
+;;; whatever the request said — the id is the protocol's own <YYYYMMDD>_<16 hex>.
+(define (state-with-responder respond)
+  "A web state whose harness answers each request with (respond method params id) -> xml."
+  (let* ((pair (socketpair AF_UNIX SOCK_STREAM 0))
+         (web (car pair))
+         (harness (cdr pair))
+         (state (make-web-state web web)))
+    ;; the fake harness's thread: read one document, answer it with the request's own id
+    (call-with-new-thread
+     (lambda ()
+       (let loop ()
+         (let ((doc (catch #t (lambda () (read-document harness)) (lambda (k . a) #f))))
+           (when (and doc (pair? doc))
+             (let* ((name (symbol->string (car doc)))
+                    (attrs (let ((r (cdr doc)))
+                             (if (and (pair? r) (pair? (car r)) (eq? (car (car r)) '@))
+                                 (cdr (car r)) '())))
+                    (id (let ((p (assq 'id attrs))) (and p (cadr p))))
+                    (kids (let ((r (cdr doc)))
+                            (if (and (pair? r) (pair? (car r)) (eq? (car (car r)) '@))
+                                (cddr doc) r)))
+                    (xml (respond name kids id)))
+               (when xml
+                 (display xml harness)
+                 (force-output harness)))
+             (loop))))))
+    state))
+
+;; A reply document: the request's id, a <result> child.
+(define (reply id body)
+  (string-append "<x id=\"" id "\" xmlns=\"" *ns* "\">" body "</x>"))
+
+(define (state-with-reply reply-xml)
+  "A state whose harness answers with REPLY-XML for the first request (any id)."
+  (state-with-responder (lambda (method kids id) reply-xml)))
 
 (expect "the server turns a protocol reply into the sessions list it answers"
         (lambda ()
-          (let ((state (state-with-reply
-                        (fake-reply 1 "[{\"internal\":\"session-1\"}]"))))
-            (equal? (web-session-list state)
-                    (list (list (cons "internal" "session-1")))))))
+          (let* ((answered (state-with-responder
+                            (lambda (method kids id)
+                              (string-append
+                               "<" method " id=\"" id "\" xmlns=\"" *ns* "\">"
+                               "<result><item><internal>session-1</internal></item></result>"
+                               "</" method ">"))))
+                 (reply (web-json-call answered "session-list" '())))
+            (equal? reply (list (list (cons "internal" "session-1")))))))
+
+
+(expect "a connection starts with hello: the first call sends it, and the server's hello is answered"
+        (lambda ()
+          (let* ((seen '())
+                 (state (state-with-responder
+                         (lambda (method kids id)
+                           (set! seen (cons method seen))
+                           (string-append
+                            "<" method " id=\"" id "\" xmlns=\"" *ns* "\">"
+                            "<result><protocol>0.0.1</protocol><kind>harness</kind></result>"
+                            "</" method ">"))))
+                 (_ (web-json-call state "session-list" '())))
+            ;; hello came first, then the method
+            (equal? (reverse seen) '("hello" "session-list")))))
+
 
 (expect "the server keeps the interface's own state: where the user last read"
         (lambda ()
@@ -118,26 +170,28 @@
 
 ;; webui.md §Settings show the deployment's configuration: the settings surface reaches the
 ;; configuration through the protocol's own two methods, proxied by the server. The server
-;; keeps no copy — the answer is whatever the harness answered to config/describe.
+;; keeps no copy — the answer is whatever the harness answered to config-describe.
 (expect "a config/describe call through the proxy answers what the harness answered"
         (lambda ()
-          (let* ((state (state-with-reply
-                         (fake-reply 1 "{\"components\":[{\"id\":\"llm\"}]}")))
-                 (reply (web-json-call state "config/describe" '())))
-            (and (equal? (assoc-ref reply "components")
-                         (list (list (cons "id" "llm"))))
-                 #t))))
+          (let* ((state (state-with-responder
+                         (lambda (method kids id)
+                           (string-append
+                            "<config-describe id=\"" id "\" xmlns=\"" *ns* "\">"
+                            "<result><item><id>llm</id></item></result>"
+                            "</config-describe>"))))
+                 (reply (web-json-call state "config-describe" '())))
+            (equal? reply (list (list (cons "id" "llm")))))))
 
+;; The wire carries `session-update`; the subscriber sees the protocol's own name.
 (expect "an SSE subscriber receives the event the harness pushed"
         (lambda ()
           (let* ((state (state-with-reply ""))
                  (got '()))
             (web-subscribe! state "s1" (lambda (event) (set! got (cons event got))))
             (web-dispatch-notification
-             state (list (cons "method" "session/update")
-                         (cons "params" (list (cons "session" "s1")
-                                              (cons "kind" "message")
-                                              (cons "seq" 1)))))
+             state (list 'session-update
+                         (list '@ (list 'id "x"))
+                         (list 'session "s1") (list 'kind "message") (list 'seq "1")))
             (and (= (length got) 1)
                  (equal? (assoc-ref (car got) 'method) "session/update")))))
 
@@ -148,8 +202,8 @@
             (web-subscribe! state "s1" (lambda (event) (set! a (cons event a))))
             (web-subscribe! state "s2" (lambda (event) (set! b (cons event b))))
             (web-dispatch-notification
-             state (list (cons "method" "session/update")
-                         (cons "params" (list (cons "session" "s1") (cons "kind" "message")))))
+             state (list 'session-update
+                         (list 'session "s1") (list 'kind "message")))
             (and (= (length a) 1) (null? b)))))
 
 ;;; ui-server.md §One held connection is not a stopped server: a held event stream blocks
@@ -175,7 +229,12 @@
 
 (expect "a held event stream does not block another connection's request"
         (lambda ()
-          (let* ((state (state-with-reply (fake-reply 1 "[{\"internal\":\"s1\"}]")))
+          (let* ((state (state-with-responder
+                         (lambda (method kids id)
+                           (string-append
+                            "<" method " id=\"" id "\" xmlns=\"" *ns* "\">"
+                            "<result><item><internal>s1</internal></item></result>"
+                            "</" method ">"))))
                  (port 18271))
             (web-server state port)
             (sleep 1)
@@ -195,5 +254,5 @@
 
 
 (format #t "~%passed: ~a  failed: ~a~%"
-        (- 18 failures) failures)
+        (- 20 failures) failures)
 (exit (if (zero? failures) 0 1))

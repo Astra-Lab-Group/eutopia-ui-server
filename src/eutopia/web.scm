@@ -36,7 +36,7 @@
             web-session-select-model
             read-document write-document new-id
             web-start-reader!
-            web-effect-body web-service
+            ui-server-effect-body web-service
             web-json-call web-client-call))
 
 (define (component-provides) '(eutopia-ui-server))
@@ -593,12 +593,14 @@ loop goes on, so a tab's stream never stops another tab's requests."
     (lambda (key . args) #f))
   (catch #t (lambda () (close-port p)) (lambda (k . a) #f)))
 
-(define (web-serve state port)
-  "Serve the interface on PORT (127.0.0.1 only). Each connection runs in its own thread, so a
-held event stream blocks nobody else."
+(define* (web-serve state port #:optional (host INADDR_LOOPBACK))
+  "Serve the interface on PORT at HOST (INADDR_LOOPBACK by default: the interface and its
+server are one origin, and a browser on another host reaches it through a tunnel or a
+reverse proxy rather than by exposing the port). Each connection runs in its own thread, so
+a held event stream blocks nobody else."
   (let ((sock (socket AF_INET SOCK_STREAM 0)))
     (setsockopt sock SOL_SOCKET SO_REUSEADDR 1)
-    (bind sock AF_INET INADDR_LOOPBACK port)
+    (bind sock AF_INET host port)
     (listen sock 64)
     (let loop ()
       (let ((client (accept sock)))
@@ -639,12 +641,25 @@ held event stream blocks nobody else."
   (let ((p (and (list? config) (assq key (filter pair? config)))))
     (if (and p (pair? (cdr p))) (cadr p) default)))
 
+(define (web-host-value v)
+  "A host the configuration names. No value, or the word loopback, is INADDR_LOOPBACK; the
+   word any is INADDR_ANY; an address string is parsed."
+  (cond ((not v) INADDR_LOOPBACK)
+        ((and (string? v) (or (string=? v "loopback") (string=? v "127.0.0.1")))
+         INADDR_LOOPBACK)
+        ((and (string? v) (string=? v "any")) INADDR_ANY)
+        ((string? v) (inet-pton AF_INET v))
+        (else INADDR_LOOPBACK)))
+
 (define (web-service state config)
   "What a consumer of the interface server may call: the state it serves, and the driver
    that starts the HTTP server (the `serve` a `(serve web)` deployment runs)."
   (list 'service
         (cons 'state state)
-        (cons 'serve (lambda () (web-serve state (web-config-value config 'port 8000))))
+        (cons 'serve (lambda ()
+                       (web-serve state
+                                  (web-config-value config 'port 8000)
+                                  (web-host-value (web-config-value config 'host #f)))))
         (cons 'assets (lambda () (web-state-assets state)))))
 
 (define (web-connect! ctx config)
@@ -665,7 +680,7 @@ held event stream blocks nobody else."
       (call-with-new-thread (lambda () (direct-serve serving harness harness)))
       state)))
 
-(define (web-effect-body ctx config)
+(define (ui-server-effect-body ctx config)
   "The effect body: the interface server as a component of the deployment.
 
    It provides the service and builds the web state; the connection to the harness (a

@@ -349,7 +349,7 @@
           (let* ((ctx (root-context))
                  (host (a-stub-host)))
             (ctx-provide ctx 'eutopia-protocol-host (list 'service (cons 'host host)))
-            (let ((state (web-effect-body ctx '())))
+            (let ((state (ui-server-effect-body ctx '())))
               (and state
                    (ctx-ref ctx 'eutopia-ui-server)
                    ;; a protocol call over that wire is answered (the stub host's list)
@@ -358,12 +358,12 @@
 (expect "the effect body refuses a context with no protocol host"
         (lambda ()
           (let ((ctx (root-context)))
-            (catch #t (lambda () (web-effect-body ctx '()) #f)
+            (catch #t (lambda () (ui-server-effect-body ctx '()) #f)
                    (lambda (key . args) #t)))))
 
 (expect "the web profile's deployment declares the interface server to serve"
         (lambda ()
-          (and (defined? 'web-effect-body)
+          (and (defined? 'ui-server-effect-body)
                (procedure? web-service))))
 
 (format #t "~%passed: ~a  failed: ~a~%"

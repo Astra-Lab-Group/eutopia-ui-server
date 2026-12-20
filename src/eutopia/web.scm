@@ -488,7 +488,18 @@ the attach returns: `items`, `cursor`, `has_more`, `seq`."
       (let* ((doc (json-string->scm body))
              (call (assoc-ref doc "method"))
              (params (assoc-ref doc "params")))
-        (values 200 '() (scm->json-string (json-output (web-json-call state call params))))))
+        (cond
+         ;; An answer to a session-request is a reply document (the request's id + a
+         ;; <result> child), not a protocol method: protocol.md §Transport has no
+         ;; `session-answer` method. It settles the pending request on the wire.
+         ((equal? call "session-answer")
+          (web-session-answer state
+                              (assoc-ref params "session")
+                              (assoc-ref params "id")
+                              (assoc-ref params "answer"))
+          (values 200 '() (scm->json-string (json-output (list (cons "sent" #t))))))
+         (else
+          (values 200 '() (scm->json-string (json-output (web-json-call state call params))))))))
      ((and (string=? method "GET") (string=? path "/api/sessions"))
       (values 200 '() (scm->json-string (json-output (web-session-list state)))))
      ;; The interface's own files: the page at `/`, and every file the interface ships.
@@ -591,9 +602,18 @@ loop goes on, so a tab's stream never stops another tab's requests."
     (let ((sub (lambda (event)
                  (catch #t
                    (lambda ()
-                     (format p "event: ~a\ndata: ~a\n\n"
-                             (assoc-ref event 'method)
-                             (scm->json-string (assoc-ref event 'params)))
+                     ;; a session/request's id is an XML attribute on the wire; the browser
+                     ;; sends it back with its answer, so the data object carries it here
+                     ;; (protocol.md §Transport: id is the message's one attribute).
+                     (let* ((params (json-output (assoc-ref event 'params)))
+                            (params (if (and (assoc-ref event 'id)
+                                             (list? params)
+                                             (not (assq 'id params)))
+                                        (cons (cons "id" (assoc-ref event 'id)) params)
+                                        params)))
+                       (format p "event: ~a\ndata: ~a\n\n"
+                               (assoc-ref event 'method)
+                               (scm->json-string params)))
                      (force-output p))
                    (lambda (k . a) #f)))))
       (web-subscribe! state sid sub)
@@ -722,7 +742,7 @@ a held event stream blocks nobody else."
            (pair (socketpair AF_UNIX SOCK_STREAM 0))
            (client (car pair))
            (harness (cdr pair))
-           (serving (make-direct-serving host harness harness "ui-server" #f #f))
+           (serving (make-direct-serving host harness harness "ui-server" #f #f (make-mutex)))
            (state (make-web-state client client
                                   (web-config-value config 'assets #f))))
       (call-with-new-thread (lambda () (direct-serve serving harness harness)))

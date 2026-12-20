@@ -126,7 +126,16 @@ the user chose.
 ## Composition
 
 `web` is named in the composition alongside the instance it talks to, so a deployment
-reached only through a command line or a protocol surface carries no interface server.
+reached only through a command line or a protocol surface carries no interface server. The
+`web` profile adds the interface server's row (it is a shell, not a core component) and a
+`(serve web)` clause: the server is a component of this deployment and starts as the
+deployment's resident server.
+
+**It opens its own connection to the harness.** The effect body builds a protocol-direct
+wire over a socket pair — its own serving, the harness end on the other side — so it speaks
+the protocol's own XML documents exactly as an outside client would, and cannot reach the
+host's internal state. `port` (default 8000) and `assets` (the directory of the interface's
+built files) are its configuration; both are optional.
 
 ## The obligation it carries
 

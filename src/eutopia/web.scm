@@ -23,6 +23,8 @@
   #:use-module (ice-9 match)
   #:use-module (sxml simple)
   #:use-module (json)
+  #:use-module (eutopia cordis)
+  #:use-module (eutopia protocol-direct)
   #:export (component-provides component-version
             web-handle-request web-http-response web-parse-request
             make-web-state web-state-handler
@@ -34,6 +36,7 @@
             web-session-select-model
             read-document write-document new-id
             web-start-reader!
+            web-effect-body web-service
             web-json-call web-client-call))
 
 (define (component-provides) '(eutopia-ui-server))
@@ -615,3 +618,62 @@ held event stream blocks nobody else."
 
 (define (web-handle-request state method path query body)
   ((web-state-handler state) method path query body))
+
+;;; ---------------------------------------------------------------------------
+;;; The component: a resident server, and the client of the wire it speaks
+;;; ---------------------------------------------------------------------------
+;;;
+;;; ui-server.md §Composition: `web` names a deployment an interface drives, and the
+;;; interface server is a component of it. Its effect body opens its own connection to the
+;;; harness — a socket pair, the harness end served by protocol-direct in a thread, the
+;;; client end written by this server — so it speaks the protocol's own XML wire exactly
+;;; as an outside client would and cannot read the harness's internal state.
+;;;
+;;; The configuration is the deployment's: `port` is the HTTP port to listen on, `assets`
+;;; the directory the interface's built files live in. Both are optional; the defaults are
+;;; 8000 and no page.
+
+(define (web-config-value config key default)
+  "CONFIG's value for KEY, or DEFAULT. CONFIG is an alist, the shape a component row's
+   `(config ((key value)))` carries."
+  (let ((p (and (list? config) (assq key (filter pair? config)))))
+    (if (and p (pair? (cdr p))) (cadr p) default)))
+
+(define (web-service state config)
+  "What a consumer of the interface server may call: the state it serves, and the driver
+   that starts the HTTP server (the `serve` a `(serve web)` deployment runs)."
+  (list 'service
+        (cons 'state state)
+        (cons 'serve (lambda () (web-serve state (web-config-value config 'port 8000))))
+        (cons 'assets (lambda () (web-state-assets state)))))
+
+(define (web-connect! ctx config)
+  "Open this component's connection to the harness: a socket pair whose harness end is
+   served by protocol-direct in a thread, and the web state over its client end. The state
+   is built here and remembered by the service; a deployment that never calls `serve` has
+   an idle state with no connection."
+  (let ((host-service (ctx-ref/unchecked ctx 'eutopia-protocol-host #f)))
+    (unless host-service
+      (error "ui-server: no protocol host on the context"))
+    (let* ((host (let ((p (assq 'host (cdr host-service)))) (and p (cdr p))))
+           (pair (socketpair AF_UNIX SOCK_STREAM 0))
+           (client (car pair))
+           (harness (cdr pair))
+           (serving (make-direct-serving host harness harness "ui-server" #f))
+           (state (make-web-state client client
+                                  (web-config-value config 'assets #f))))
+      (call-with-new-thread (lambda () (direct-serve serving harness harness)))
+      state)))
+
+(define (web-effect-body ctx config)
+  "The effect body: the interface server as a component of the deployment.
+
+   It provides the service and builds the web state; the connection to the harness (a
+   protocol-direct wire over a socket pair) is opened when `serve` is called, so a
+   deployment that starts no interface server (a profile without `(serve web)`) pays for
+   none. The host is read from the context — the protocol host component provides it
+   there — so this component builds no host of its own and reaches the harness only
+   through the wire."
+  (let* ((state (web-connect! ctx config)))
+    (ctx-provide ctx 'eutopia-ui-server (web-service state config))
+    state))

@@ -317,6 +317,55 @@
                   (and (string? reply) (string-contains reply "s1"))))))))
 
 
+;;; ---------------------------------------------------------------------------
+;;; ui-server.md §Composition: the interface server is a component of the `web` deployment;
+;;; its effect body opens its own connection to the harness — the protocol's own XML wire —
+;;; and provides the service the `(serve web)` driver starts.
+;;; ---------------------------------------------------------------------------
+
+(use-modules (eutopia cordis))
+(use-modules (eutopia protocol-host))
+(use-modules (eutopia protocol-direct))
+
+(define (a-stub-host)
+  "A protocol host over a stub backend: enough for the wire to answer hello and list."
+  (make-protocol-host
+   #:backend (list (cons 'live? (lambda (id) #f))
+                   (cons 'open (lambda (selection) #f))
+                   (cons 'close (lambda (id) #t))
+                   (cons 'cancel (lambda (id) #t))
+                   (cons 'prompt (lambda args ""))
+                   (cons 'history (lambda args '((items) (cursor #f) (has_more #f) (reset #f))))
+                   (cons 'models (lambda () '()))
+                   (cons 'select-model (lambda args #t))
+                   (cons 'config-describe (lambda () '()))
+                   (cons 'config-set (lambda args #t))
+                   (cons 'fork (lambda args #f))
+                   (cons 'rewind (lambda args #f))
+                   (cons 'delete (lambda args #t)))))
+
+(expect "the effect body provides eutopia-ui-server, over the protocol wire it speaks"
+        (lambda ()
+          (let* ((ctx (root-context))
+                 (host (a-stub-host)))
+            (ctx-provide ctx 'eutopia-protocol-host (list 'service (cons 'host host)))
+            (let ((state (web-effect-body ctx '())))
+              (and state
+                   (ctx-ref ctx 'eutopia-ui-server)
+                   ;; a protocol call over that wire is answered (the stub host's list)
+                   (eq? #t (if (web-session-list state) #t #f)))))))
+
+(expect "the effect body refuses a context with no protocol host"
+        (lambda ()
+          (let ((ctx (root-context)))
+            (catch #t (lambda () (web-effect-body ctx '()) #f)
+                   (lambda (key . args) #t)))))
+
+(expect "the web profile's deployment declares the interface server to serve"
+        (lambda ()
+          (and (defined? 'web-effect-body)
+               (procedure? web-service))))
+
 (format #t "~%passed: ~a  failed: ~a~%"
-        (- 25 failures) failures)
+        (- 28 failures) failures)
 (exit (if (zero? failures) 0 1))

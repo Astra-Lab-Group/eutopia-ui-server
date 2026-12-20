@@ -206,6 +206,70 @@
                          (list 'session "s1") (list 'kind "message")))
             (and (= (length a) 1) (null? b)))))
 
+;;; ui-server.md §It serves the interface's own files: the page at /, the files under the
+;;; assets directory, a 404 for a missing file, and a path that would leave the root refused.
+
+(define (temp-assets)
+  "A temp directory holding a page and one script, the way a built interface looks."
+  (let ((dir (string-append (or (getenv "TMPDIR") "/tmp") "/eutopia-web-assets-probe")))
+    (catch #t (lambda () (delete-file (string-append dir "/index.html"))) (lambda (k . a) #t))
+    (catch #t (lambda () (delete-file (string-append dir "/app.js"))) (lambda (k . a) #t))
+    (catch #t (lambda () (mkdir dir)) (lambda (k . a) #t))
+    (call-with-output-file (string-append dir "/index.html")
+      (lambda (p) (display "<!doctype html><html><body>Eutopia probe</body></html>" p)))
+    (call-with-output-file (string-append dir "/app.js")
+      (lambda (p) (display "console.log(1)" p)))
+    dir))
+
+(expect "GET / answers the interface's page, with an html media type"
+        (lambda ()
+          (let* ((dir (temp-assets))
+                 (state (make-web-state (open-input-string "") (open-output-string) dir))
+                 (handler (web-state-handler state)))
+            (call-with-values (lambda () (handler "GET" "/" "" ""))
+              (lambda (status headers body)
+                (and (= status 200)
+                     (string-contains (assoc-ref headers "Content-Type") "text/html")
+                     (string-contains body "Eutopia probe")
+                     #t))))))
+
+(expect "GET /app.js answers the interface's script with a javascript media type"
+        (lambda ()
+          (let* ((dir (temp-assets))
+                 (state (make-web-state (open-input-string "") (open-output-string) dir))
+                 (handler (web-state-handler state)))
+            (call-with-values (lambda () (handler "GET" "/app.js" "" ""))
+              (lambda (status headers body)
+                (and (= status 200)
+                     (string-contains (assoc-ref headers "Content-Type") "javascript")
+                     (equal? body "console.log(1)")))))))
+
+(expect "a path that would leave the root is refused, and a missing file is 404"
+        (lambda ()
+          (let* ((dir (temp-assets))
+                 (state (make-web-state (open-input-string "") (open-output-string) dir))
+                 (handler (web-state-handler state)))
+            (call-with-values (lambda () (handler "GET" "/../etc/passwd" "" ""))
+              (lambda (status headers body)
+                (and (= status 404) #t))))))
+
+(expect "a GET for a file that is not there is not answered with the page"
+        (lambda ()
+          (let* ((dir (temp-assets))
+                 (state (make-web-state (open-input-string "") (open-output-string) dir))
+                 (handler (web-state-handler state)))
+            (call-with-values (lambda () (handler "GET" "/nope.js" "" ""))
+              (lambda (status headers body)
+                (and (= status 404)
+                     (not (string-contains body "Eutopia probe"))))))))
+
+(expect "a state with no assets directory serves no page: GET / is 404"
+        (lambda ()
+          (let* ((state (make-web-state (open-input-string "") (open-output-string)))
+                 (handler (web-state-handler state)))
+            (call-with-values (lambda () (handler "GET" "/" "" ""))
+              (lambda (status headers body) (= status 404))))))
+
 ;;; ui-server.md §One held connection is not a stopped server: a held event stream blocks
 ;;; nobody else. A held stream's connection sits in its own thread, so another connection's
 ;;; request is answered while it is open.
@@ -254,5 +318,5 @@
 
 
 (format #t "~%passed: ~a  failed: ~a~%"
-        (- 20 failures) failures)
+        (- 25 failures) failures)
 (exit (if (zero? failures) 0 1))

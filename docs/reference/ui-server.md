@@ -62,6 +62,21 @@ the connection usable: a method sent before it is refused as a protocol error.
 subscribers of the session its `session` child names; where it names none, to all of them. A
 `session-request` is the same shape and reaches the same subscribers.
 
+## It serves the interface's own files
+
+**The server hands the browser the interface's built files: the page, its script and its
+stylesheet.** A directory is named at start; `GET /` answers its `index.html`, and every
+other `GET` for a file under it answers that file with a media type from its extension. A
+path is resolved inside the root and never outside it — a request for `../` is refused, not
+followed.
+
+**The interface's files and the protocol's routes are one origin.** The page is served at
+`/` and the routes at `/api/...` and `/events`, so a browser calls its own origin and names
+no harness address (webui.md §The interface talks to the interface server only).
+
+**A file that is not there answers 404, not the page.** A missing script is a 404; the page
+itself is only answered for the paths that mean "the page".
+
 ## One held connection is not a stopped server
 
 **A streaming connection must not block the others.** One tab's event stream is held open for

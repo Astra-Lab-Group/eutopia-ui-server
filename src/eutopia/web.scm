@@ -196,7 +196,7 @@ converted the same way."
         (else value)))
 
 (define-record-type <web-state>
-  (make-web-state-raw in out next-id reply-lock tabs last-seen subscribers replies reader greeted)
+  (make-web-state-raw in out next-id reply-lock tabs last-seen subscribers replies reader greeted assets)
   web-state?
   ;; the harness connection
   (in web-state-in)
@@ -213,13 +213,16 @@ converted the same way."
   (replies web-state-replies set-web-state-replies!)
   (reader web-state-reader set-web-state-reader!)
   ;; whether the connection's hello was answered (protocol.md §Handshake)
-  (greeted web-state-greeted0 set-web-state-greeted!))
+  (greeted web-state-greeted0 set-web-state-greeted!)
+  ;; the directory the interface's built files live in, or #f when there is none
+  (assets web-state-assets))
 
 (define (web-state-greeted? state) (and (web-state-greeted0 state) #t))
 
-(define (make-web-state in out)
-  "A web state over a harness connection."
-  (make-web-state-raw in out 0 (make-mutex) '() '() '() '() #f #f))
+(define* (make-web-state in out #:optional (assets #f))
+  "A web state over a harness connection. ASSETS is the directory the interface's built files
+   live in; #f means the server serves no page."
+  (make-web-state-raw in out 0 (make-mutex) '() '() '() '() #f #f assets))
 
 (define (web-start-reader! state)
   "One reader owns the harness input port. A message with an id becomes a reply a caller is
@@ -394,6 +397,49 @@ the attach returns: `items`, `cursor`, `has_more`, `seq`."
                  (list (cons "cursor" cursor)))))
     (web-json-call state "session-attach" params)))
 
+(define (web-media-type path)
+  "The media type of a file from its extension; a file with an unknown one is octet-stream."
+  (let ((ext (let ((i (string-index-right path #\.)))
+               (and i (substring path (+ i 1))))))
+    (cond ((member ext '("html" "htm")) "text/html; charset=utf-8")
+          ((string=? ext "js") "text/javascript; charset=utf-8")
+          ((string=? ext "css") "text/css; charset=utf-8")
+          ((string=? ext "json") "application/json")
+          ((string=? ext "svg") "image/svg+xml")
+          ((string=? ext "png") "image/png")
+          ((member ext '("jpg" "jpeg")) "image/jpeg")
+          ((string=? ext "woff2") "font/woff2")
+          ((string=? ext "woff") "font/woff")
+          ((string=? ext "ico") "image/x-icon")
+          (else "application/octet-stream"))))
+
+(define (web-asset-path root path)
+  "PATH resolved inside ROOT, or #f when it would leave ROOT or is a directory.
+   A path is never followed outside the root: `..` segments are refused outright."
+  (if (or (not root) (not (file-exists? root)))
+      #f
+      (let* ((clean (let loop ((parts (string-split path #\/)) (out '()))
+                      (cond ((null? parts) (reverse out))
+                            ((member (car parts) '("" ".")) (loop (cdr parts) out))
+                            ((string=? (car parts) "..") #f)
+                            (else (loop (cdr parts) (cons (car parts) out)))))))
+        (and clean
+             (let ((full (string-join (cons root clean) "/")))
+               (and (file-exists? full)
+                    (not (eq? 'directory (stat:type (stat full))))
+                    full))))))
+
+(define (web-serve-asset state path)
+  "One GET for a file the interface ships: the page for `/`, the file otherwise.
+   Answers (status headers body), or #f when ASSETS is not set or the file is not there."
+  (let* ((root (web-state-assets state))
+         (rel (if (string=? path "/") "index.html" path))
+         (file (web-asset-path root rel)))
+    (and file
+         (list 200
+               (list (cons "Content-Type" (web-media-type file)))
+               (call-with-input-file file get-string-all)))))
+
 (define (web-state-handler state)
   "The routes, as one procedure of (method path query body) -> (status headers body).
 
@@ -420,6 +466,14 @@ the attach returns: `items`, `cursor`, `has_more`, `seq`."
         (values 200 '() (scm->json-string (json-output (web-json-call state call params))))))
      ((and (string=? method "GET") (string=? path "/api/sessions"))
       (values 200 '() (scm->json-string (json-output (web-session-list state)))))
+     ;; The interface's own files: the page at `/`, and every file the interface ships.
+     ;; A GET for a path that is not a route and not a file answers 404, not the page.
+     ((string=? method "GET")
+      (let ((asset (catch #t (lambda () (web-serve-asset state path))
+                         (lambda (k . a) #f))))
+        (if asset
+            (apply values asset)
+            (values 404 '() "not found"))))
      (else (values 404 '() "not found")))))
 
 ;;; ---------------------------------------------------------------------------
@@ -527,9 +581,12 @@ loop goes on, so a tab's stream never stops another tab's requests."
             (call-with-values
                 (lambda () ((web-state-handler state) method path query body))
               (lambda (status hdrs rbody)
-                (web-http-response p status
-                                   (cons (cons "Content-Type" "application/json") hdrs)
-                                   rbody))))))))
+                ;; The route's own Content-Type wins; only a route that named none is JSON.
+                (let ((given (assoc-ref hdrs "Content-Type")))
+                  (web-http-response p status
+                                     (if given hdrs
+                                         (cons (cons "Content-Type" "application/json") hdrs))
+                                     rbody)))))))))
     (lambda (key . args) #f))
   (catch #t (lambda () (close-port p)) (lambda (k . a) #f)))
 

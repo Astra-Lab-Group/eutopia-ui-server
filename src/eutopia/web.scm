@@ -252,7 +252,8 @@ waiting on; a notification goes to the subscribers. Started once per state."
                                                (document-value result)
                                                (list (cons "error" (document-value error)))))
                                      (web-state-replies state)))))
-                    (web-dispatch-notification state doc)))
+                    (catch #t (lambda () (web-dispatch-notification state doc))
+                            (lambda (k . a) #f))))
               ;; `(loop)` was inside the `unless`: when the harness end closes, `doc` is the
               ;; eof object and the reader stops. (eof-object is #t in a boolean position, so
               ;; a `(when doc ...)` guard loops forever: that burned 240% CPU on one thread.)
@@ -304,15 +305,20 @@ kind and capability set; answers the server's own hello as an alist."
 
 (define (web-dispatch-notification state doc)
   "A server-to-client document: `session-update` or `session-request`. Hand it to the
-subscribers of the session it names; where it names none, to all of them."
+subscribers of the session it names; where it names none, to all of them.
+
+   A `session-request`'s id is an XML attribute (protocol.md §Transport: the only attribute a
+   message carries is id), not a child element - so it is read from the attributes, unlike
+   an update's fields which are all children. The answer the browser sends names that id."
   (let* ((name (symbol->string (car doc)))
          (method (if (string=? name "session-update") "session/update"
                      (if (string=? name "session-request") "session/request" name)))
          (params (document-value doc))
          (session (and (pair? params) (assoc-ref params "session")))
+         (rid (let ((p (assq 'id (attrs-of doc)))) (and p (cdr p))))
          (event (list (cons 'method method)
                       (cons 'params params)
-                      (cons 'id (and (pair? params) (assoc-ref params "id"))))))
+                      (cons 'id (or rid (and (pair? params) (assoc-ref params "id")))))))
     (for-each (lambda (s)
                 (when (or (not session) (equal? (car s) session))
                   ((cdr s) event)))
@@ -381,9 +387,17 @@ Order is the order of the base, then the optional ones."
     (web-json-call state "session-prompt" params)))
 
 (define (web-session-answer state session id answer)
-  "What the user chose for a session/request: passed back unchanged."
-  (web-json-call state "session-answer"
-                 (list (cons "session" session) (cons "id" id) (cons "answer" answer))))
+  "What the user chose for a session/request, back over the wire.
+
+   An answer is not a method: it is a reply document carrying the request's own id and a
+   <result> child (protocol.md §Transport: 'a reply carries the request's id and a <result>
+   child'). The direct wire's reader settles the pending request from that. SENT as a bare
+   document, not through web-send!: the harness sends no reply to it."
+  (write-document (web-state-out state)
+                  (list 'session-answer
+                        (list '@ (list 'id id) (list 'xmlns *namespace*))
+                        (list 'result answer)))
+  (values 'sent))
 
 (define (web-session-models state)
   (web-json-call state "session-models" '()))
@@ -687,6 +701,13 @@ a held event stream blocks nobody else."
                                     (web-config-value config 'port 8000)
                                     (web-host-value (web-config-value config 'host #f)))))
           (cons 'notifier (lambda args (web-notifier serving)))
+          ;; the host's answerer asks a human through the wire: it calls (write! id kind
+          ;; payload connection). This connection is the ui-server's own serving; a
+          ;; session-request written on it lands in the reader, which dispatches it to the
+          ;; /events subscribers (so the browser shows the request).
+          (cons 'write-request
+                (lambda (id kind payload connection)
+                  (direct-write-request serving id kind payload connection)))
           (cons 'assets (lambda () (web-state-assets state))))))
 
 (define (web-connect! ctx config)

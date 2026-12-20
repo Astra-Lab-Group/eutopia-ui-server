@@ -11,6 +11,8 @@
 
 (use-modules (srfi srfi-1)
              (srfi srfi-64)
+             (ice-9 textual-ports)
+             (rnrs bytevectors)
              (eutopia web))
 
 (define failures 0)
@@ -230,7 +232,7 @@
               (lambda (status headers body)
                 (and (= status 200)
                      (string-contains (assoc-ref headers "Content-Type") "text/html")
-                     (string-contains body "Eutopia probe")
+                     (string-contains (utf8->string body) "Eutopia probe")
                      #t))))))
 
 (expect "GET /app.js answers the interface's script with a javascript media type"
@@ -242,7 +244,7 @@
               (lambda (status headers body)
                 (and (= status 200)
                      (string-contains (assoc-ref headers "Content-Type") "javascript")
-                     (equal? body "console.log(1)")))))))
+                     (equal? (utf8->string body) "console.log(1)")))))))
 
 (expect "a path that would leave the root is refused, and a missing file is 404"
         (lambda ()

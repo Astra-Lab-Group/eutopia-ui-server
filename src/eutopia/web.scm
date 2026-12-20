@@ -237,21 +237,25 @@ waiting on; a notification goes to the subscribers. Started once per state."
       (lambda ()
         (let loop ()
           (let ((doc (read-document (web-state-in state))))
-            (when doc
-              (if (and (pair? doc) (assq 'id (attrs-of doc))
-                       (or (assq 'result (children-of doc))
-                           (assq 'error (children-of doc))))
-                  (let* ((id (cdr (assq 'id (attrs-of doc))))
-                         (result (assq 'result (children-of doc)))
-                         (error (assq 'error (children-of doc))))
-                    (with-mutex (web-state-lock state)
-                      (set-web-state-replies!
-                       state (cons (cons id
-                                         (if result
-                                             (document-value result)
-                                             (list (cons "error" (document-value error)))))
-                                   (web-state-replies state)))))
-                  (web-dispatch-notification state doc))
+            (unless (eof-object? doc)
+              (when doc
+                (if (and (pair? doc) (assq 'id (attrs-of doc))
+                         (or (assq 'result (children-of doc))
+                             (assq 'error (children-of doc))))
+                    (let* ((id (cdr (assq 'id (attrs-of doc))))
+                           (result (assq 'result (children-of doc)))
+                           (error (assq 'error (children-of doc))))
+                      (with-mutex (web-state-lock state)
+                        (set-web-state-replies!
+                         state (cons (cons id
+                                           (if result
+                                               (document-value result)
+                                               (list (cons "error" (document-value error)))))
+                                     (web-state-replies state)))))
+                    (web-dispatch-notification state doc)))
+              ;; `(loop)` was inside the `unless`: when the harness end closes, `doc` is the
+              ;; eof object and the reader stops. (eof-object is #t in a boolean position, so
+              ;; a `(when doc ...)` guard loops forever: that burned 240% CPU on one thread.)
               (loop)))))))))
 
 (define (web-send! state method params)
@@ -434,14 +438,18 @@ the attach returns: `items`, `cursor`, `has_more`, `seq`."
 
 (define (web-serve-asset state path)
   "One GET for a file the interface ships: the page for `/`, the file otherwise.
-   Answers (status headers body), or #f when ASSETS is not set or the file is not there."
+   Answers (status headers body), or #f when ASSETS is not set or the file is not there.
+
+   The body is the file's bytes, not a string: an asset is whatever bytes are on disk, and
+   reading it through the port's encoding makes the Content-Length disagree with what is
+   written (in a non-UTF-8 locale, ERR_CONTENT_LENGTH_MISMATCH in the browser)."
   (let* ((root (web-state-assets state))
          (rel (if (string=? path "/") "index.html" path))
          (file (web-asset-path root rel)))
     (and file
          (list 200
                (list (cons "Content-Type" (web-media-type file)))
-               (call-with-input-file file get-string-all)))))
+               (call-with-input-file file get-bytevector-all)))))
 
 (define (web-state-handler state)
   "The routes, as one procedure of (method path query body) -> (status headers body).
@@ -524,16 +532,23 @@ the attach returns: `items`, `cursor`, `has_more`, `seq`."
            (query (if q (substring target (+ q 1)) "")))
       (values (or method "GET") (or path "/") query headers body))))
 
+(define (web-body-bytes body)
+  "BODY as the bytes on the wire: a bytevector as it is, a string in UTF-8, nothing empty."
+  (cond ((bytevector? body) body)
+        ((string? body) (string->utf8 body))
+        (body (string->utf8 (format #f "~a" body)))
+        (else (bytevector))))
+
 (define (web-http-response port status headers body)
-  "Write a complete HTTP/1.1 response on PORT."
-  (let ((body (if (string? body) body (if body (format #f "~a" body) ""))))
+  "Write a complete HTTP/1.1 response on PORT. BODY is bytes or a string (UTF-8)."
+  (let ((bytes (web-body-bytes body)))
     (format port "HTTP/1.1 ~a ~a\r\n" status
             (case status ((200) "OK") ((400) "Bad Request") ((401) "Unauthorized")
                          ((404) "Not Found") (else "Internal Server Error")))
     (for-each (lambda (h) (format port "~a: ~a\r\n" (car h) (cdr h))) headers)
     (format port "Content-Length: ~a\r\nConnection: close\r\n\r\n"
-            (bytevector-length (string->utf8 body)))
-    (display body port)
+            (bytevector-length bytes))
+    (put-bytevector port bytes)
     (force-output port)))
 
 (define (web-route-sessions-for-html state)
@@ -651,16 +666,28 @@ a held event stream blocks nobody else."
         ((string? v) (inet-pton AF_INET v))
         (else INADDR_LOOPBACK)))
 
-(define (web-service state config)
-  "What a consumer of the interface server may call: the state it serves, and the driver
-   that starts the HTTP server (the `serve` a `(serve web)` deployment runs)."
-  (list 'service
-        (cons 'state state)
-        (cons 'serve (lambda ()
-                       (web-serve state
-                                  (web-config-value config 'port 8000)
-                                  (web-host-value (web-config-value config 'host #f)))))
-        (cons 'assets (lambda () (web-state-assets state)))))
+(define (web-notifier serving)
+  "The harness event sink for this server's own protocol wire: a procedure of one event that
+   writes the session-update on it. The ui-server's reader delivers what arrives to the
+   /events subscribers."
+  (lambda (event)
+    (direct-write-update serving 'session event)))
+
+(define (web-service pair config)
+  "What a consumer of the interface server may call: the state it serves, the driver that
+   starts the HTTP server (the `serve` a `(serve web)` deployment runs), and the notifier
+   the loop's event sink calls - a session-update written on this server's own protocol
+   wire."
+  (let ((state (car pair))
+        (serving (cdr pair)))
+    (list 'service
+          (cons 'state state)
+          (cons 'serve (lambda ()
+                         (web-serve state
+                                    (web-config-value config 'port 8000)
+                                    (web-host-value (web-config-value config 'host #f)))))
+          (cons 'notifier (lambda args (web-notifier serving)))
+          (cons 'assets (lambda () (web-state-assets state))))))
 
 (define (web-connect! ctx config)
   "Open this component's connection to the harness: a socket pair whose harness end is
@@ -674,11 +701,11 @@ a held event stream blocks nobody else."
            (pair (socketpair AF_UNIX SOCK_STREAM 0))
            (client (car pair))
            (harness (cdr pair))
-           (serving (make-direct-serving host harness harness "ui-server" #f))
+           (serving (make-direct-serving host harness harness "ui-server" #f #f))
            (state (make-web-state client client
                                   (web-config-value config 'assets #f))))
       (call-with-new-thread (lambda () (direct-serve serving harness harness)))
-      state)))
+      (cons state serving))))
 
 (define (ui-server-effect-body ctx config)
   "The effect body: the interface server as a component of the deployment.
@@ -689,6 +716,6 @@ a held event stream blocks nobody else."
    none. The host is read from the context — the protocol host component provides it
    there — so this component builds no host of its own and reaches the harness only
    through the wire."
-  (let* ((state (web-connect! ctx config)))
-    (ctx-provide ctx 'eutopia-ui-server (web-service state config))
-    state))
+  (let* ((pair (web-connect! ctx config)))
+    (ctx-provide ctx 'eutopia-ui-server (web-service pair config))
+    (car pair)))

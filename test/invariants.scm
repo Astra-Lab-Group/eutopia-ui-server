@@ -13,7 +13,8 @@
              (srfi srfi-64)
              (ice-9 textual-ports)
              (rnrs bytevectors)
-             (eutopia web))
+             (eutopia web)
+             (eutopia web-adapter))
 
 (define failures 0)
 (define (check-that who ok)
@@ -320,53 +321,30 @@
 
 
 ;;; ---------------------------------------------------------------------------
-;;; ui-server.md §Composition: the interface server is a component of the `web` deployment;
-;;; its effect body opens its own connection to the harness — the protocol's own XML wire —
-;;; and provides the service the `(serve web)` driver starts.
+;;; interface.md §The process model: the interface server is a separate process, a client
+;;; of the harness's protocol-direct wire; a (serve web) deployment serves that wire on its
+;;; standard streams and the adapter spawns the harness, speaking it on the pipe.
 ;;; ---------------------------------------------------------------------------
 
-(use-modules (eutopia cordis))
-(use-modules (eutopia protocol-host))
-(use-modules (eutopia protocol-direct))
-
-(define (a-stub-host)
-  "A protocol host over a stub backend: enough for the wire to answer hello and list."
-  (make-protocol-host
-   #:backend (list (cons 'live? (lambda (id) #f))
-                   (cons 'open (lambda (selection) #f))
-                   (cons 'close (lambda (id) #t))
-                   (cons 'cancel (lambda (id) #t))
-                   (cons 'prompt (lambda args ""))
-                   (cons 'history (lambda args '((items) (cursor #f) (has_more #f) (reset #f))))
-                   (cons 'models (lambda () '()))
-                   (cons 'select-model (lambda args #t))
-                   (cons 'config-describe (lambda () '()))
-                   (cons 'config-set (lambda args #t))
-                   (cons 'fork (lambda args #f))
-                   (cons 'rewind (lambda args #f))
-                   (cons 'delete (lambda args #t)))))
-
-(expect "the effect body provides eutopia-ui-server, over the protocol wire it speaks"
+(expect "the adapter is a launcher: it spawns the harness and serves the interface"
         (lambda ()
-          (let* ((ctx (root-context))
-                 (host (a-stub-host)))
-            (ctx-provide ctx 'eutopia-protocol-host (list 'service (cons 'host host)))
-            (let ((state (ui-server-effect-body ctx '())))
-              (and state
-                   (ctx-ref ctx 'eutopia-ui-server)
-                   ;; a protocol call over that wire is answered (the stub host's list)
-                   (eq? #t (if (web-session-list state) #t #f)))))))
+          (and (defined? 'web-adapter-main)
+               (procedure? web-adapter-main)
+               (defined? 'web-adapter-connection)
+               (procedure? web-adapter-connection))))
 
-(expect "the effect body refuses a context with no protocol host"
+(expect "the interface server is no longer a harness component (no effect body)"
         (lambda ()
-          (let ((ctx (root-context)))
-            (catch #t (lambda () (ui-server-effect-body ctx '()) #f)
-                   (lambda (key . args) #t)))))
+          (and (not (defined? 'ui-server-effect-body))
+               (not (defined? 'web-service)))))
 
-(expect "the web profile's deployment declares the interface server to serve"
+(expect "the adapter speaks the protocol's wire: a state over a port pair reaches the host"
         (lambda ()
-          (and (defined? 'ui-server-effect-body)
-               (procedure? web-service))))
+          (let* ((out (open-output-string))
+                 (in (open-input-string ""))
+                 (state (make-web-state in out)))
+            (and state
+                 (eq? #t (if (web-state-handler state) #t #f))))))
 
 (format #t "~%passed: ~a  failed: ~a~%"
         (- 28 failures) failures)

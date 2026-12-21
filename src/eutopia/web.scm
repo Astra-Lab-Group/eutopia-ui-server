@@ -23,10 +23,7 @@
   #:use-module (ice-9 match)
   #:use-module (sxml simple)
   #:use-module (json)
-  #:use-module (eutopia cordis)
-  #:use-module (eutopia protocol-direct)
-  #:export (component-provides component-version
-            web-handle-request web-http-response web-parse-request
+  #:export (web-handle-request web-http-response web-parse-request
             make-web-state web-state-handler
             web-last-seen web-subscribers web-state-input web-state-output
             web-subscribe! web-unsubscribe! web-dispatch-notification
@@ -36,11 +33,8 @@
             web-session-select-model
             read-document write-document new-id
             web-start-reader!
-            ui-server-effect-body web-service
             web-json-call web-client-call))
 
-(define (component-provides) '(eutopia-ui-server))
-(define (component-version) "0.3.0")
 
 ;;; ---------------------------------------------------------------------------
 ;;; The harness connection: one XML document in, one out
@@ -671,18 +665,8 @@ a held event stream blocks nobody else."
   ((web-state-handler state) method path query body))
 
 ;;; ---------------------------------------------------------------------------
-;;; The component: a resident server, and the client of the wire it speaks
+;;; Configuration values, read from a component row or a launcher
 ;;; ---------------------------------------------------------------------------
-;;;
-;;; ui-server.md §Composition: `web` names a deployment an interface drives, and the
-;;; interface server is a component of it. Its effect body opens its own connection to the
-;;; harness — a socket pair, the harness end served by protocol-direct in a thread, the
-;;; client end written by this server — so it speaks the protocol's own XML wire exactly
-;;; as an outside client would and cannot read the harness's internal state.
-;;;
-;;; The configuration is the deployment's: `port` is the HTTP port to listen on, `assets`
-;;; the directory the interface's built files live in. Both are optional; the defaults are
-;;; 8000 and no page.
 
 (define (web-config-value config key default)
   "CONFIG's value for KEY, or DEFAULT. CONFIG is an alist, the shape a component row's
@@ -700,63 +684,3 @@ a held event stream blocks nobody else."
         ((string? v) (inet-pton AF_INET v))
         (else INADDR_LOOPBACK)))
 
-(define (web-notifier serving)
-  "The harness event sink for this server's own protocol wire: a procedure of one event that
-   writes the session-update on it. The ui-server's reader delivers what arrives to the
-   /events subscribers."
-  (lambda (event)
-    (direct-write-update serving 'session event)))
-
-(define (web-service pair config)
-  "What a consumer of the interface server may call: the state it serves, the driver that
-   starts the HTTP server (the `serve` a `(serve web)` deployment runs), and the notifier
-   the loop's event sink calls - a session-update written on this server's own protocol
-   wire."
-  (let ((state (car pair))
-        (serving (cdr pair)))
-    (list 'service
-          (cons 'state state)
-          (cons 'serve (lambda ()
-                         (web-serve state
-                                    (web-config-value config 'port 8000)
-                                    (web-host-value (web-config-value config 'host #f)))))
-          (cons 'notifier (lambda args (web-notifier serving)))
-          ;; the host's answerer asks a human through the wire: it calls (write! id kind
-          ;; payload connection). This connection is the ui-server's own serving; a
-          ;; session-request written on it lands in the reader, which dispatches it to the
-          ;; /events subscribers (so the browser shows the request).
-          (cons 'write-request
-                (lambda (id kind payload connection)
-                  (direct-write-request serving id kind payload connection)))
-          (cons 'assets (lambda () (web-state-assets state))))))
-
-(define (web-connect! ctx config)
-  "Open this component's connection to the harness: a socket pair whose harness end is
-   served by protocol-direct in a thread, and the web state over its client end. The state
-   is built here and remembered by the service; a deployment that never calls `serve` has
-   an idle state with no connection."
-  (let ((host-service (ctx-ref/unchecked ctx 'eutopia-protocol-host #f)))
-    (unless host-service
-      (error "ui-server: no protocol host on the context"))
-    (let* ((host (let ((p (assq 'host (cdr host-service)))) (and p (cdr p))))
-           (pair (socketpair AF_UNIX SOCK_STREAM 0))
-           (client (car pair))
-           (harness (cdr pair))
-           (serving (make-direct-serving host harness harness "ui-server" #f #f (make-mutex)))
-           (state (make-web-state client client
-                                  (web-config-value config 'assets #f))))
-      (call-with-new-thread (lambda () (direct-serve serving harness harness)))
-      (cons state serving))))
-
-(define (ui-server-effect-body ctx config)
-  "The effect body: the interface server as a component of the deployment.
-
-   It provides the service and builds the web state; the connection to the harness (a
-   protocol-direct wire over a socket pair) is opened when `serve` is called, so a
-   deployment that starts no interface server (a profile without `(serve web)`) pays for
-   none. The host is read from the context — the protocol host component provides it
-   there — so this component builds no host of its own and reaches the harness only
-   through the wire."
-  (let* ((pair (web-connect! ctx config)))
-    (ctx-provide ctx 'eutopia-ui-server (web-service pair config))
-    (car pair)))

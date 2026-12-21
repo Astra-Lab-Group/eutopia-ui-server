@@ -19,7 +19,7 @@
   "Start the harness as a child process (ARGV: the program and its arguments) and answer
    the one port pair spoken to it: (in . out) read its standard output and write its
    standard input."
-  (let ((p (open-input-output-pipe argv)))
+  (let ((p (apply open-pipe* OPEN_BOTH argv)))
     (unless p (error "web-adapter: the harness could not be started" argv))
     (cons p p)))
 

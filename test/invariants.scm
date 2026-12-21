@@ -138,6 +138,35 @@
                  (reply (web-json-call answered "session-list" '())))
             (equal? reply (list (list (cons "internal" "session-1")))))))
 
+;; protocol.md §Session history and §Session list: a page carries `items`, and a page with
+;; nothing in it carries an empty array. An empty `<items>` read as `""` reached a browser as a
+;; string where the contract says an array, and a client that iterates it broke.
+(expect "an empty page's items is an empty array, not the empty scalar"
+        (lambda ()
+          (let* ((answered (state-with-responder
+                            (lambda (method kids id)
+                              (string-append
+                               "<" method " id=\"" id "\" xmlns=\"" *ns* "\">"
+                               "<result><items></items><cursor>false</cursor>"
+                               "<has-more>false</has-more></result>"
+                               "</" method ">"))))
+                 (reply (web-json-call answered "session-history" '())))
+            (and (equal? (assoc-ref reply "items") (vector))
+                 ;; the field's key is the camelCase the reader makes of `has-more`
+                 (equal? (assoc-ref reply "hasMore") "false")))))
+
+(expect "a page with one item answers a one-element array"
+        (lambda ()
+          (let* ((answered (state-with-responder
+                            (lambda (method kids id)
+                              (string-append
+                               "<" method " id=\"" id "\" xmlns=\"" *ns* "\">"
+                               "<result><items><item><seq>1</seq></item></items></result>"
+                               "</" method ">"))))
+                 (reply (web-json-call answered "session-history" '())))
+            (and (vector? (assoc-ref reply "items"))
+                 (equal? (vector-length (assoc-ref reply "items")) 1)))))
+
 
 (expect "a connection starts with hello: the first call sends it, and the server's hello is answered"
         (lambda ()

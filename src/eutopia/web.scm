@@ -33,6 +33,7 @@
             web-session-select-model
             read-document write-document new-id
             web-start-reader!
+            document-page
             web-json-call web-client-call))
 
 
@@ -125,7 +126,12 @@
 
 (define (document-value element)
   "An SXML element as the value a caller reads: an alist of (camelCase-key . value).
-   A list of repeated <item> children is a Scheme list; a scalar's text is its string."
+   A list of repeated <item> children is a Scheme list; a scalar's text is its string.
+
+   An element with no children is `\"\"`, the empty scalar — except where the caller knows the
+   field is a collection. `document-value-list` is that reading: a field the contract says is
+   an array is an array even when it is empty, because a client that receives `\"\"` for `items`
+   cannot iterate it and the contract says it always can."
   (let ((kids (children-of element)))
     (cond
      ((null? kids) "")
@@ -137,6 +143,51 @@
            kids))
      (else (apply string-append
                   (map (lambda (c) (if (string? c) c (document-value c))) kids))))))
+
+(define (document-page element)
+  "A reply's `result` as the caller reads it, with the fields the protocol says are arrays
+   read as arrays. protocol.md §Session history and §Session list: a page carries `items`, and
+   an empty page carries an empty array — a client that gets `\"\"` cannot iterate it.
+
+   The rewrite works from the element's own children, not from the alist `document-value`
+   made: an empty `<items>` reaches `document-value` as the bare symbol `items`, so the alist
+   has an entry `(\"items\")` with no value to correct."
+  (let ((value (document-value element)))
+    (if (and (list? value) (every pair? value))
+        (map (lambda (field)
+               (let ((key (car field)))
+                 (if (or (equal? key "items") (equal? key "capabilities"))
+                     (let ((raw (child-element element key)))
+                       ;; A field is the pair (key . value). The value is a vector (what
+                       ;; guile-json writes as an array); consing keeps the entry a pair, while
+                       ;; a two-element list would make assoc-ref read its cdr as (`(#())`).
+                       (cons key (if raw
+                                     (list->vector (document-value-list raw))
+                                     (vector))))
+                     field)))
+             value)
+        value)))
+
+(define (child-element element key)
+  "The child element whose wire name folds to KEY, or #f."
+  (let loop ((kids (children-of element)))
+    (cond ((null? kids) #f)
+          ((and (pair? (car kids)) (symbol? (caar kids))
+                (string=? (case-fold (caar kids)) key))
+           (car kids))
+          (else (loop (cdr kids))))))
+
+(define (document-value-list element)
+  "An element the contract says holds a list of <item> children, as that list.
+   An empty element is the empty list, never the empty string: an array field is always an
+   array. `read-document` parses a self-closing element as `(items)` — the name alone — so an
+   element with no element children is the empty list either way."
+  (let ((kids (children-of element)))
+    (cond
+     ((null? kids) '())
+     ;; the parser's reading of `<items></items>`: the element, no children
+     ((every symbol? kids) '())
+     (else (map document-value kids)))))
 
 (define (wire-value v)
   "A value as the wire writes it: text, a number as its digits, a boolean as true/false."
@@ -177,8 +228,13 @@
 (define (json-output value)
   "VALUE in the shape guile-json serialises: an object stays an alist, an array becomes a
 vector (the module does not treat a list of objects as an array), and every value is
-converted the same way."
+converted the same way.
+
+   An empty list is an empty array, not the empty scalar: guile-json writes `'()` as `\"\"`, so
+   a page whose `items` is empty answered a string where protocol.md says an array, and a
+   client that iterates it broke. A field the contract calls a collection is a vector here."
   (cond ((vector? value) (list->vector (map json-output (vector->list value))))
+        ((null? value) (vector))
         ((and (list? value) (pair? value)
               (every (lambda (p) (and (pair? p)
                                       (or (string? (car p)) (symbol? (car p)))))
@@ -243,7 +299,10 @@ waiting on; a notification goes to the subscribers. Started once per state."
                         (set-web-state-replies!
                          state (cons (cons id
                                            (if result
-                                               (document-value result)
+                                               ;; The fields the protocol says are arrays are
+                                               ;; read as arrays even when empty; every other
+                                               ;; field keeps the scalar reading.
+                                               (document-page result)
                                                (list (cons "error" (document-value error)))))
                                      (web-state-replies state)))))
                     (catch #t (lambda () (web-dispatch-notification state doc))
@@ -264,6 +323,10 @@ waiting on; a notification goes to the subscribers. Started once per state."
                           (if (null? (or params '()))
                               ""
                               (wire-inner (or params '())))))
+    ;; The pipe to the harness is buffered: a document that is not flushed sits in this
+    ;; process and the harness waits for input that has already been written. `force-output`
+    ;; is what makes the write reach the child.
+    (force-output (web-state-out state))
     ;; wait for the reader to deliver this id's reply
     (let loop ((tries 0))
       (let ((p (with-mutex lock (assoc id (web-state-replies state)))))

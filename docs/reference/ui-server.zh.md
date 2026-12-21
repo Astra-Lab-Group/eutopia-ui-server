@@ -119,9 +119,10 @@ serving、harness 在另一端——于是它说的就是协议自己的 XML 文
 「一个拉起 harness 的部署经标准流说这协议」），或者连一个 harness 监听的 socket。
 `port`（默认 8000）与 `assets`（界面构建好的文件所在目录）是它的配置，两者都可选。
 
-**界面服务端是 ACP 服务端的对应物。** ACP adapter 之于 ACP 客户端，正是界面服务端之于
-GUI：进一种协议（harness 的），出另一种听众（HTTP + SSE）。浏览器标签页或原生外壳是界面
-服务端的客户端，从不直接对 harness 说话。
+**它是 protocol-direct 的客户端，正如 ACP 客户端是 protocol-acp 的客户端。** 协议面在 harness
+里——protocol-acp、protocol-a2a、protocol-direct——调用方各自在进程外：一个 ACP 客户端对
+前者，另一个智能体对后者，界面服务端对 protocol-direct。界面服务端把那协议变成 GUI 能读的
+东西（HTTP + SSE）。浏览器标签页或原生外壳是界面服务端的客户端，从不直接对 harness 说话。
 
 ## 它承担的义务
 

@@ -139,10 +139,12 @@ The harness is started as its child, over the standard streams (protocol.md §Tr
 reached over a socket the harness listens on. `port` (default 8000) and `assets` (the
 directory of the interface's built files) are its configuration; both are optional.
 
-**The interface server is the ACP server's analogue.** What the ACP adapter is to an ACP
-client, the interface server is to a GUI: one protocol in (the harness's), a different
-audience out (HTTP + SSE). A browser tab or a native shell is a client of the interface
-server and never speaks to the harness directly.
+**It is the protocol-direct client, as an ACP client is protocol-acp's.** The harness holds
+the protocol surfaces — protocol-acp, protocol-a2a, protocol-direct — and the caller is
+outside each: an ACP client for one, another agent for the next, the interface server for
+protocol-direct. The interface server turns that protocol into what a GUI can read
+(HTTP + SSE). A browser tab or a native shell is a client of the interface server and
+never speaks to the harness directly.
 
 ## The obligation it carries
 

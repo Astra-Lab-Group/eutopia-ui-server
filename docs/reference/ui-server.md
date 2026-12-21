@@ -127,15 +127,22 @@ the user chose.
 
 `web` is named in the composition alongside the instance it talks to, so a deployment
 reached only through a command line or a protocol surface carries no interface server. The
-`web` profile adds the interface server's row (it is a shell, not a core component) and a
-`(serve web)` clause: the server is a component of this deployment and starts as the
-deployment's resident server.
+`web` profile names the interface server as the GUI's adapter — **a separate process**, not
+a component loaded into the harness — and a `(serve web)` clause on the harness side: the
+protocol surface the interface server connects to.
 
-**It opens its own connection to the harness.** The effect body builds a protocol-direct
-wire over a socket pair — its own serving, the harness end on the other side — so it speaks
-the protocol's own XML documents exactly as an outside client would, and cannot reach the
-host's internal state. `port` (default 8000) and `assets` (the directory of the interface's
-built files) are its configuration; both are optional.
+**It opens its own connection to the harness.** A protocol-direct wire over a port pair —
+its own serving, the harness end on the other side — so it speaks the protocol's own XML
+documents exactly as an outside client would, and cannot reach the host's internal state.
+The harness is started as its child, over the standard streams (protocol.md §Transport:
+"a deployment that spawns the harness speaks this protocol over its standard streams"), or
+reached over a socket the harness listens on. `port` (default 8000) and `assets` (the
+directory of the interface's built files) are its configuration; both are optional.
+
+**The interface server is the ACP server's analogue.** What the ACP adapter is to an ACP
+client, the interface server is to a GUI: one protocol in (the harness's), a different
+audience out (HTTP + SSE). A browser tab or a native shell is a client of the interface
+server and never speaks to the harness directly.
 
 ## The obligation it carries
 

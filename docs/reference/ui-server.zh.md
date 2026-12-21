@@ -109,14 +109,19 @@ harness 说 XML，绝不反过来。
 ## 组合
 
 `web` 与它对话的实例一起列在组合里，
-于是**只经由命令行或协议表面可达的部署**不带界面服务器。`web` profile 加上界面服务器的
-那一行（它是外壳，不是核心组件）和一条 `(serve web)` 子句：服务器是这个部署的一个组件，
-作为部署的常驻服务端启动。
+于是**只经由命令行或协议表面可达的部署**不带界面服务器。`web` profile 把界面服务器列为
+GUI 的 adapter——**一个独立的进程**，不是装进 harness 的组件——以及 harness 一侧的
+`(serve web)` 子句：界面服务器连接的那个协议面。
 
-**它开自己的连接到 harness。** effect body 在 socket pair 上建一条 protocol-direct 线路——
-自己的一端 serving、harness 在另一端——于是它说的就是协议自己的 XML 文档，跟一个外部客户端
-完全一样，够不到宿主的内部状态。`port`（默认 8000）与 `assets`（界面构建好的文件所在目录）
-是它的配置，两者都可选。
+**它开自己的连接到 harness。** 一条在端口对上的 protocol-direct 线路——自己的一端
+serving、harness 在另一端——于是它说的就是协议自己的 XML 文档，跟一个外部客户端完全一样，
+够不到宿主的内部状态。harness 作为它的子进程经标准流启动（protocol.md §Transport：
+「一个拉起 harness 的部署经标准流说这协议」），或者连一个 harness 监听的 socket。
+`port`（默认 8000）与 `assets`（界面构建好的文件所在目录）是它的配置，两者都可选。
+
+**界面服务端是 ACP 服务端的对应物。** ACP adapter 之于 ACP 客户端，正是界面服务端之于
+GUI：进一种协议（harness 的），出另一种听众（HTTP + SSE）。浏览器标签页或原生外壳是界面
+服务端的客户端，从不直接对 harness 说话。
 
 ## 它承担的义务
 

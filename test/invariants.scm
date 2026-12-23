@@ -238,6 +238,18 @@
                          (list 'session "s1") (list 'kind "message")))
             (and (= (length a) 1) (null? b)))))
 
+(define (mkdir-p path)
+  "Create PATH and every parent that does not exist."
+  (let ((parts (string-split path #\/)))
+    (let loop ((rest parts) (built ""))
+      (unless (null? rest)
+        (let ((part (car rest)))
+          (unless (string=? part "")
+            (set! built (string-append built "/" part))
+            (unless (file-exists? built) (mkdir built))))
+        (loop (cdr rest) built)))
+    #t))
+
 ;;; ui-server.md §It serves the interface's own files: the page at /, the files under the
 ;;; assets directory, a 404 for a missing file, and a path that would leave the root refused.
 
@@ -246,7 +258,7 @@
   (let ((dir (string-append (or (getenv "TMPDIR") "/tmp") "/eutopia-web-assets-probe")))
     (catch #t (lambda () (delete-file (string-append dir "/index.html"))) (lambda (k . a) #t))
     (catch #t (lambda () (delete-file (string-append dir "/app.js"))) (lambda (k . a) #t))
-    (catch #t (lambda () (mkdir dir)) (lambda (k . a) #t))
+    (mkdir-p dir)
     (call-with-output-file (string-append dir "/index.html")
       (lambda (p) (display "<!doctype html><html><body>Eutopia probe</body></html>" p)))
     (call-with-output-file (string-append dir "/app.js")

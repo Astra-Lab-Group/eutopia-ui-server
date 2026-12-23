@@ -113,11 +113,12 @@ harness 说 XML，绝不反过来。
 GUI 的 adapter——**一个独立的进程**，不是装进 harness 的组件——以及 harness 一侧的
 `(serve web)` 子句：界面服务器连接的那个协议面。
 
-**它开自己的连接到 harness。** 一条在端口对上的 protocol-direct 线路——自己的一端
-serving、harness 在另一端——于是它说的就是协议自己的 XML 文档，跟一个外部客户端完全一样，
-够不到宿主的内部状态。harness 作为它的子进程经标准流启动（protocol.md §Transport：
-「一个拉起 harness 的部署经标准流说这协议」），或者连一个 harness 监听的 socket。
-`port`（默认 8000）与 `assets`（界面构建好的文件所在目录）是它的配置，两者都可选。
+**适配器只启动一个 harness 子进程。** 标准流协调启动与关闭，harness 监听私有 Unix 套接字。
+每个标签页打开事件流，服务器将其绑定到新的 direct 连接并返回临时路由句柄。
+标签页在 API 调用的 `X-Eutopia-Tab` 请求头中携带句柄，不在 URL 中传递。
+句柄不是 harness 凭据，也不代表写入权。事件流关闭时，句柄失效，套接字随之关闭。
+重连后需重新附着。`session/request-settled` 事件只移除对应请求的卡片。
+`port` 和 `assets` 分别配置 HTTP 端口和静态文件目录。
 
 **它是 protocol-direct 的客户端，正如 ACP 客户端是 protocol-acp 的客户端。** 协议面在 harness
 里——protocol-acp、protocol-a2a、protocol-direct——调用方各自在进程外：一个 ACP 客户端对

@@ -131,13 +131,13 @@ reached only through a command line or a protocol surface carries no interface s
 a component loaded into the harness — and a `(serve web)` clause on the harness side: the
 protocol surface the interface server connects to.
 
-**It opens its own connection to the harness.** A protocol-direct wire over a port pair —
-its own serving, the harness end on the other side — so it speaks the protocol's own XML
-documents exactly as an outside client would, and cannot reach the host's internal state.
-The harness is started as its child, over the standard streams (protocol.md §Transport:
-"a deployment that spawns the harness speaks this protocol over its standard streams"), or
-reached over a socket the harness listens on. `port` (default 8000) and `assets` (the
-directory of the interface's built files) are its configuration; both are optional.
+**The adapter starts one child harness.** Its standard streams coordinate start-up and
+shutdown. The harness listens on a private Unix socket. Each tab opens an event stream;
+the server binds it to a fresh direct connection and returns a transient routing handle.
+The tab sends the handle in the `X-Eutopia-Tab` header on API calls, never in a URL.
+The handle is not a harness credential or a claim. Closing the stream invalidates it and
+closes the socket. Reconnection requires a fresh attachment. A `session/request-settled`
+event removes only the card for that request. `port` and `assets` configure HTTP and files.
 
 **It is the protocol-direct client, as an ACP client is protocol-acp's.** The harness holds
 the protocol surfaces — protocol-acp, protocol-a2a, protocol-direct — and the caller is

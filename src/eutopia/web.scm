@@ -205,6 +205,10 @@
     (map (lambda (p)
            (list (string->symbol (kebab (car p))) (wire-inner (cdr p))))
          v))
+   ;; JSON arrays arrive from guile-json as vectors. Keep their array shape when
+   ;; crossing into the XML wire; treating a vector as a scalar silently writes
+   ;; `#(...)` as text and loses attachment references and other lists.
+   ((vector? v) (map (lambda (x) (list 'item (wire-inner x))) (vector->list v)))
    ((list? v) (map (lambda (x) (list 'item (wire-inner x))) v))
    (else (wire-value v))))
 
@@ -249,7 +253,7 @@ converted the same way.
         (else value)))
 
 (define-record-type <web-state>
-  (make-web-state-raw in out next-id reply-lock tabs last-seen subscribers replies reader greeted assets)
+  (make-web-state-raw in out next-id reply-lock hello-lock tabs last-seen subscribers replies reader greeted assets)
   web-state?
   ;; the harness connection
   (in web-state-in)
@@ -257,6 +261,7 @@ converted the same way.
   ;; the wire id of the last request sent
   (next-id web-state-next-id set-web-state-next-id!)
   (reply-lock web-state-lock)
+  (hello-lock web-state-hello-lock)
   ;; the interface's own state: tabs, and where the user last read (last_seen)
   (tabs web-state-tabs set-web-state-tabs!)
   (last-seen web-state-last-seen set-web-state-last-seen!)
@@ -275,7 +280,7 @@ converted the same way.
 (define* (make-web-state in out #:optional (assets #f))
   "A web state over a harness connection. ASSETS is the directory the interface's built files
    live in; #f means the server serves no page."
-  (make-web-state-raw in out 0 (make-mutex) '() '() '() '() #f #f assets))
+  (make-web-state-raw in out 0 (make-mutex) (make-mutex) '() '() '() '() #f #f assets))
 
 (define (web-start-reader! state)
   "One reader owns the harness input port. A message with an id becomes a reply a caller is
@@ -314,19 +319,15 @@ waiting on; a notification goes to the subscribers. Started once per state."
 
 (define (web-send! state method params)
   "Write one protocol document for METHOD and wait for the reply carrying its id."
-  (web-start-reader! state)
   (let* ((lock (web-state-lock state))
          (id (new-id)))
-    (write-document (web-state-out state)
-                    (list (string->symbol (kebab method))
-                          (list '@ (list 'id id) (list 'xmlns *namespace*))
-                          (if (null? (or params '()))
-                              ""
-                              (wire-inner (or params '())))))
-    ;; The pipe to the harness is buffered: a document that is not flushed sits in this
-    ;; process and the harness waits for input that has already been written. `force-output`
-    ;; is what makes the write reach the child.
-    (force-output (web-state-out state))
+    (with-mutex lock
+      (web-start-reader! state)
+      (write-document (web-state-out state)
+                      (list (string->symbol (kebab method))
+                            (list '@ (list 'id id) (list 'xmlns *namespace*))
+                            (if (null? (or params '())) "" (wire-inner params))))
+      (force-output (web-state-out state)))
     ;; wait for the reader to deliver this id's reply
     (let loop ((tries 0))
       (let ((p (with-mutex lock (assoc id (web-state-replies state)))))
@@ -343,9 +344,13 @@ waiting on; a notification goes to the subscribers. Started once per state."
   "Send one protocol method over the wire and wait for its reply. Answers the value of `result`.
    A connection starts with a `hello` (protocol.md §Handshake): the first call sends it, and
    the server's own hello is what makes the connection usable."
-  (unless (web-state-greeted? state)
-    (set-web-state-greeted! state #t)
-    (web-hello! state))
+  ;; The reply reader must remain free while the first caller waits for hello.
+  (with-mutex (web-state-hello-lock state)
+    (unless (web-state-greeted? state)
+      (let ((reply (web-hello! state)))
+        (when (or (not reply) (and (list? reply) (assoc-ref reply "error")))
+          (error "harness handshake failed"))
+        (set-web-state-greeted! state #t))))
   (web-send! state method params))
 
 ;; The name the routes were written against; a protocol call is a protocol call.
@@ -369,7 +374,9 @@ subscribers of the session it names; where it names none, to all of them.
    an update's fields which are all children. The answer the browser sends names that id."
   (let* ((name (symbol->string (car doc)))
          (method (if (string=? name "session-update") "session/update"
-                     (if (string=? name "session-request") "session/request" name)))
+                     (cond ((string=? name "session-request") "session/request")
+                           ((string=? name "session-request-settled") "session/request-settled")
+                           (else name))))
          (params (document-value doc))
          (session (and (pair? params) (assoc-ref params "session")))
          (rid (let ((p (assq 'id (attrs-of doc)))) (and p (cdr p))))
@@ -377,7 +384,7 @@ subscribers of the session it names; where it names none, to all of them.
                       (cons 'params params)
                       (cons 'id (or rid (and (pair? params) (assoc-ref params "id")))))))
     (for-each (lambda (s)
-                (when (or (not session) (equal? (car s) session))
+                (when (or (not (car s)) (not session) (equal? (car s) session))
                   ((cdr s) event)))
               (web-state-subscribers state))))
 
@@ -450,10 +457,12 @@ Order is the order of the base, then the optional ones."
    <result> child (protocol.md §Transport: 'a reply carries the request's id and a <result>
    child'). The direct wire's reader settles the pending request from that. SENT as a bare
    document, not through web-send!: the harness sends no reply to it."
-  (write-document (web-state-out state)
-                  (list 'session-answer
-                        (list '@ (list 'id id) (list 'xmlns *namespace*))
-                        (list 'result answer)))
+  (with-mutex (web-state-lock state)
+    (write-document (web-state-out state)
+                    (list 'session-answer
+                          (list '@ (list 'id id) (list 'xmlns *namespace*))
+                          (list 'result answer)))
+    (force-output (web-state-out state)))
   (values 'sent))
 
 (define (web-session-models state)
@@ -601,14 +610,11 @@ the attach returns: `items`, `cursor`, `has_more`, `seq`."
                                   (string-trim-both (substring h (+ colon 1))))))))
               headers)
     (when (and length (> length 0))
-      ;; Read exactly LENGTH chars: a buffered socket port's read-string may pull past it.
-      (set! body (let loop ((n length) (acc '()))
-                   (if (= n 0)
-                       (list->string (reverse acc))
-                       (let ((ch (read-char port)))
-                         (if (eof-object? ch)
-                             (list->string (reverse acc))
-                             (loop (- n 1) (cons ch acc))))))))
+      ;; HTTP counts octets, not characters, including in login requests.
+      (let ((bytes (get-bytevector-n port length)))
+        (unless (and (bytevector? bytes) (= length (bytevector-length bytes)))
+          (error "incomplete HTTP body"))
+        (set! body (utf8->string bytes))))
     (let* ((q (and target (string-index target #\?)))
            (path (if q (substring target 0 q) target))
            (query (if q (substring target (+ q 1)) "")))
@@ -647,10 +653,24 @@ the attach returns: `items`, `cursor`, `has_more`, `seq`."
       "")
      "</ul><script type=\"module\" src=\"/app.js\"></script></body></html>")))
 
-(define (web-handle-connection state p)
+(define (fresh-tab-handle)
+  (call-with-input-file "/dev/urandom"
+    (lambda (in)
+      (string-concatenate
+       (map (lambda (b) (format #f "~2,'0x" b))
+            (bytevector->u8-list (get-bytevector-n in 24)))))
+    #:binary #t))
+
+(define (lookup-tab state headers)
+  (let ((key (find (lambda (h) (string-prefix-ci? "X-Eutopia-Tab:" h)) headers)))
+    (and key (with-mutex (web-state-lock state)
+               (assoc-ref (web-state-tabs state)
+                          (string-trim-both (substring key (+ 1 (string-index key #\:)))))))))
+
+(define* (web-handle-connection state p #:optional connect-tab)
   "Serve one accepted connection. A held event stream blocks only this thread: the accept
 loop goes on, so a tab's stream never stops another tab's requests."
-  (define (hold-events sid)
+  (define (hold-events state sid handle)
     (format p "HTTP/1.1 200 OK\r\n")
     (format p "Content-Type: text/event-stream\r\n")
     (format p "Cache-Control: no-cache\r\n")
@@ -665,7 +685,7 @@ loop goes on, so a tab's stream never stops another tab's requests."
                      (let* ((params (json-output (assoc-ref event 'params)))
                             (params (if (and (assoc-ref event 'id)
                                              (list? params)
-                                             (not (assq 'id params)))
+                                             (not (assoc "id" params)))
                                         (cons (cons "id" (assoc-ref event 'id)) params)
                                         params)))
                        (format p "event: ~a\ndata: ~a\n\n"
@@ -674,21 +694,42 @@ loop goes on, so a tab's stream never stops another tab's requests."
                      (force-output p))
                    (lambda (k . a) #f)))))
       (web-subscribe! state sid sub)
-      ;; Block until the client goes away: read blocks until EOF.
+      (when handle
+        (format p "event: tab/ready\ndata: ~a\n\n" (scm->json-string handle))
+        (force-output p))
       (read-line p)
       (web-unsubscribe! state sid sub)))
+  (define (serve-tab)
+    (let* ((client (connect-tab)) (handle (fresh-tab-handle))
+           (socket (web-state-input client)))
+      (dynamic-wind
+        (lambda ()
+          (with-mutex (web-state-lock state)
+            (set-web-state-tabs! state (acons handle client (web-state-tabs state)))))
+        (lambda () (hold-events client #f handle))
+        (lambda ()
+          (with-mutex (web-state-lock state)
+            (set-web-state-tabs! state
+              (filter (lambda (row) (not (equal? (car row) handle)))
+                      (web-state-tabs state))))
+          (shutdown socket 2)
+          (close-port socket)))))
   (catch #t
     (lambda ()
       (call-with-values (lambda () (web-parse-request p))
         (lambda (method path query headers body)
           (cond
            ((and (string=? method "GET") (string=? path "/events"))
-            (hold-events (or (and (string-index query #\=)
-                                  (substring query (+ 1 (string-index query #\=))))
-                             #f)))
+            (if connect-tab (serve-tab)
+                (hold-events state (and (string-index query #\=)
+                                        (substring query (+ 1 (string-index query #\=)))) #f)))
            (else
             (call-with-values
-                (lambda () ((web-state-handler state) method path query body))
+                (lambda ()
+                  (let ((client (if (and connect-tab (string-prefix? "/api/" path))
+                                    (lookup-tab state headers) state)))
+                    (if client ((web-state-handler client) method path query body)
+                        (values 401 '() "tab is not connected"))))
               (lambda (status hdrs rbody)
                 ;; The route's own Content-Type wins; only a route that named none is JSON.
                 (let ((given (assoc-ref hdrs "Content-Type")))
@@ -699,7 +740,7 @@ loop goes on, so a tab's stream never stops another tab's requests."
     (lambda (key . args) #f))
   (catch #t (lambda () (close-port p)) (lambda (k . a) #f)))
 
-(define* (web-serve state port #:optional (host INADDR_LOOPBACK))
+(define* (web-serve state port #:optional (host INADDR_LOOPBACK) connect-tab)
   "Serve the interface on PORT at HOST (INADDR_LOOPBACK by default: the interface and its
 server are one origin, and a browser on another host reaches it through a tunnel or a
 reverse proxy rather than by exposing the port). Each connection runs in its own thread, so
@@ -711,7 +752,7 @@ a held event stream blocks nobody else."
     (let loop ()
       (let ((client (accept sock)))
         (let ((p (car client)))
-          (call-with-new-thread (lambda () (web-handle-connection state p)))
+          (call-with-new-thread (lambda () (web-handle-connection state p connect-tab)))
           (loop))))))
 
 (define (web-server state port)

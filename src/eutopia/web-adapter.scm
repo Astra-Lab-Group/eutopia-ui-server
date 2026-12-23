@@ -5,9 +5,7 @@
 ;;; harness (protocol-direct) and a server to the GUI. protocol.md §Transport: "a
 ;;; deployment that spawns the harness speaks this protocol over its standard streams".
 ;;;
-;;; So the adapter is the launcher: it starts the harness as a child (one bidirectional pipe
-;;; on the child's standard streams), speaks the protocol's XML documents on that pipe, and
-;;; serves the interface to the browser on its own port.
+;;; The child announces its private socket over the launcher pipe.
 
 (define-module (eutopia web-adapter)
   #:use-module (ice-9 popen)
@@ -29,6 +27,16 @@
 
    This is the launcher a `(serve web)` deployment runs. The harness is the child; this
    process is the adapter the browser talks to (interface.md §The server)."
-  (let* ((pair (web-adapter-connection argv))
-         (state (make-web-state (car pair) (cdr pair) assets)))
-    (web-serve state port host)))
+  (let* ((pipe (apply open-pipe* OPEN_BOTH "env" "EUTOPIA_WEB_TRANSPORT=unix" argv))
+         (path (read pipe)))
+    (define (connect-tab)
+      (let ((client (socket AF_UNIX SOCK_STREAM 0)))
+        (connect client AF_UNIX path)
+        (make-web-state client client assets)))
+    (unless (string? path) (error "web-adapter: no listener from harness"))
+    ;; Losing an HTTP or SSE peer must not terminate the adapter.
+    (sigaction SIGPIPE SIG_IGN)
+    (dynamic-wind
+      (lambda () #t)
+      (lambda () (web-serve (make-web-state #f #f assets) port host connect-tab))
+      (lambda () (close-pipe pipe)))))

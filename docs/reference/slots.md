@@ -115,6 +115,38 @@ features contribute to those. Depth is a page's own decision.
 **A page names its entry where the surface lists views.** `sidebar.panellist` is the list a
 sidebar draws; a `main` key has a row there, and choosing the row selects the page.
 
+## The window around the conversation
+
+**The window is a frame with a top bar, a left rail, a centre and an optional right rail.** Each
+edge is a slot, so a feature contributes to the frame rather than being hard-coded into it.
+
+| Slot | Cardinality | Scope | Kind | Data |
+|:--|:--|:--|:--|:--|
+| `topbar.aux` | `list` | `root` | `action` | the surface's context |
+| `sidebar.rail.top` | `list` | `root` | `action` | the surface's context — the management entries |
+| `sidebar.rail.bottom` | `list` | `root` | `action` | the surface's context — settings and the connection facts |
+| `sidebar.right.tab` | `keyed` | `session-maybe` | `view` | the session's context — a panel on the right rail |
+| `conversation.view` | `list` | `session` | `view` | the session's context — a view of the session |
+
+**`conversation.view` is the session's view ring.** A view is a contribution: the conversation is
+one, a trajectory ledger and an audit view are others. The view tab bar is drawn only while two
+or more views are available; a session remembers the view it was left on.
+
+**Around the composer are two more slot lists.** Above it, the dock the reader sees the session's
+active work in; below it, the status bar:
+
+| Slot | Cardinality | Scope | Kind | Data |
+|:--|:--|:--|:--|:--|
+| `conversation.dock` | `list` | `session` | `view` | the session's context — queued work, jobs, subagents, todo, goal |
+| `conversation.status` | `list` | `session` | `view` | the session's context — context use, cache, rate, approval mode |
+
+**An empty slot draws nothing.** A contribution that has nothing to say for the current state
+renders nothing and occupies no space; a dock or a status bar with no contributions is not drawn
+at all.
+
+**Every slot's data is the protocol's or the interface's own.** A contribution that would need
+something else is asking for a protocol change, not for a second data path.
+
 ## Settings are sections of one list
 
 **`settings.section` is a list, root-scoped.** Each section is a `form`-kind contribution over one

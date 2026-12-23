@@ -30,9 +30,12 @@
 /6/6:  # Slots › A page is a keyed entry of `main`
   en: ed1df4431aa9d01a
   zh: 26fa65ce5d727ab4
-/7/7:  # Slots › Settings are sections of one list
+/7/7:  # Slots › The window around the conversation
+  en: f743c2cbd6fb164a
+  zh: 3788eb941d36fa20
+/8/8:  # Slots › Settings are sections of one list
   en: b33902dfabed6fa5
   zh: 307cb21137983324
-/8/8:  # Slots › What this contract does not do
+/9/9:  # Slots › What this contract does not do
   en: cde5dc962542df4c
   zh: c0775b4b6efe2d6c

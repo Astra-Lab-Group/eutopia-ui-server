@@ -96,6 +96,13 @@ the turn, the other observes, and a refusal names the holder.
 unread count. That is the user's view, not the harness's state, and it is the one thing the
 server stores.
 
+**The handshake's answer is kept as what this connection reached.** A connection's `hello`
+carries the harness's own statement about itself — its program version and the commit behind
+it (protocol.md §Handshake) — and the server keeps that answer and serves it at
+`GET /api/peer`. It is the peer's statement, not a value the server supplies: a field the
+harness did not state is absent, so the surface shows it did not say rather than a version
+nobody claimed.
+
 ## A missing capability is a protocol gap
 
 An interface that needs something the protocol does not carry has two routes:

@@ -26,6 +26,7 @@
   #:export (web-handle-request web-http-response web-parse-request
             make-web-state web-state-handler
             web-last-seen web-subscribers web-state-input web-state-output
+            web-state-peer
             web-subscribe! web-unsubscribe! web-dispatch-notification
             web-routes web-serve web-server web-handle-connection
             web-session-list web-session-prompt web-session-attach
@@ -253,7 +254,7 @@ converted the same way.
         (else value)))
 
 (define-record-type <web-state>
-  (make-web-state-raw in out next-id reply-lock hello-lock tabs last-seen subscribers replies reader greeted assets)
+  (make-web-state-raw in out next-id reply-lock hello-lock tabs last-seen subscribers replies reader greeted assets peer)
   web-state?
   ;; the harness connection
   (in web-state-in)
@@ -273,14 +274,22 @@ converted the same way.
   ;; whether the connection's hello was answered (protocol.md §Handshake)
   (greeted web-state-greeted0 set-web-state-greeted!)
   ;; the directory the interface's built files live in, or #f when there is none
-  (assets web-state-assets))
+  (assets web-state-assets)
+  ;; the harness's own hello, as it answered: what this connection reached
+  (peer web-state-peer0 set-web-state-peer!))
 
 (define (web-state-greeted? state) (and (web-state-greeted0 state) #t))
+
+;;; What the peer stated about itself, as the alist `/api/peer` serves. An empty answer is the
+;;; protocol's own `protocol` and `kind` and nothing else: a field the harness did not state is
+;;; absent, so a surface shows it did not say.
+(define (web-state-peer state)
+  (or (web-state-peer0 state) '()))
 
 (define* (make-web-state in out #:optional (assets #f))
   "A web state over a harness connection. ASSETS is the directory the interface's built files
    live in; #f means the server serves no page."
-  (make-web-state-raw in out 0 (make-mutex) (make-mutex) '() '() '() '() #f #f assets))
+  (make-web-state-raw in out 0 (make-mutex) (make-mutex) '() '() '() '() #f #f assets #f))
 
 (define (web-start-reader! state)
   "One reader owns the harness input port. A message with an id becomes a reply a caller is
@@ -350,6 +359,10 @@ waiting on; a notification goes to the subscribers. Started once per state."
       (let ((reply (web-hello! state)))
         (when (or (not reply) (and (list? reply) (assoc-ref reply "error")))
           (error "harness handshake failed"))
+        ;; What the harness stated about itself is kept for the surface to show
+        ;; (protocol.md §Handshake: a hello carries the build's version). A field it did not
+        ;; state stays absent rather than being filled in here.
+        (set-web-state-peer! state reply)
         (set-web-state-greeted! state #t))))
   (web-send! state method params))
 
@@ -549,6 +562,11 @@ the attach returns: `items`, `cursor`, `has_more`, `seq`."
         (values 200 '() (scm->json-string (json-output (list (cons "seen" session)))))))
      ((and (string=? method "GET") (string=? path "/api/last-seen"))
       (values 200 '() (scm->json-string (json-output (web-state-last-seen state)))))
+     ;; What this connection reached: the harness's own hello, kept when the handshake was
+     ;; made (protocol.md §Handshake). A surface shows what the peer stated and nothing it
+     ;; did not — a build that supplied no version answers no version, not an empty one.
+     ((and (string=? method "GET") (string=? path "/api/peer"))
+      (values 200 '() (scm->json-string (json-output (web-state-peer state)))))
      ;; The protocol, proxied: the browser names a method and its params.
      ((and (string=? method "POST") (string=? path "/api/rpc"))
       (let* ((doc (json-string->scm body))
@@ -763,7 +781,7 @@ a held event stream blocks nobody else."
 ;;; The component shape
 ;;; ---------------------------------------------------------------------------
 
-(define (web-routes) '("/" "/events" "/api/sessions" "/api/rpc" "/api/seen" "/api/last-seen"))
+(define (web-routes) '("/" "/events" "/api/sessions" "/api/rpc" "/api/seen" "/api/last-seen" "/api/peer"))
 
 (define (web-handle-request state method path query body)
   ((web-state-handler state) method path query body))

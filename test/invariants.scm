@@ -198,7 +198,37 @@
         (lambda ()
           (and (member "/events" (web-routes))
                (member "/api/sessions" (web-routes))
-               (member "/api/rpc" (web-routes)))))
+               (member "/api/rpc" (web-routes))
+               (member "/api/peer" (web-routes)))))
+
+;; protocol.md §Handshake: a hello carries the build's version, and what the harness stated is
+;; what the surface shows. A field the harness did not state stays absent rather than being
+;; filled in by the server.
+(expect "the handshake's own hello is kept as what this connection reached"
+        (lambda ()
+          (let* ((state (state-with-responder
+                         (lambda (method kids id)
+                           (if (string=? method "hello")
+                               (string-append
+                                "<hello id=\"" id "\" xmlns=\"" *ns* "\">"
+                                "<result><protocol>0.0.1</protocol>"
+                                "<kind>harness</kind>"
+                                "<versions><release>0.6.0</release>"
+                                "<commit>a01e030</commit></versions>"
+                                "<capabilities><item>streaming</item></capabilities>"
+                                "</result></hello>")
+                               (string-append
+                                "<" method " id=\"" id "\" xmlns=\"" *ns* "\">"
+                                "<result><item><session>s1</session></item></result>"
+                                "</" method ">")))))
+                 (ignored (web-json-call state "session-list" '()))
+                 (peer (web-state-peer state)))
+            (and (equal? (assoc-ref peer "kind") "harness")
+                 (equal? (assoc-ref peer "protocol") "0.0.1")
+                 (let ((versions (assoc-ref peer "versions")))
+                   (and (pair? versions)
+                        (equal? (assoc-ref versions "release") "0.6.0")
+                        (equal? (assoc-ref versions "commit") "a01e030")))))))
 
 ;; webui.md §Settings show the deployment's configuration: the settings surface reaches the
 ;; configuration through the protocol's own two methods, proxied by the server. The server

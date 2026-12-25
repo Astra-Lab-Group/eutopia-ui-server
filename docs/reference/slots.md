@@ -138,7 +138,7 @@ active work in; below it, the status bar:
 | Slot | Cardinality | Scope | Kind | Data |
 |:--|:--|:--|:--|:--|
 | `conversation.dock` | `list` | `session` | `view` | the session's context — queued work, jobs, subagents, todo, goal |
-| `conversation.status` | `list` | `session` | `view` | the session's context — context use, cache, rate, approval mode |
+| `conversation.status` | `list` | `session` | `view` | the session's context — the pressure reading it was given, and no figure it was not |
 
 **An empty slot draws nothing.** A contribution that has nothing to say for the current state
 renders nothing and occupies no space; a dock or a status bar with no contributions is not drawn

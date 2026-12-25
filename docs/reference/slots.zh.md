@@ -128,7 +128,7 @@
 | 槽 | 基数 | 范围 | 种类 | 数据 |
 |:--|:--|:--|:--|:--|
 | `conversation.dock` | `list` | `session` | `view` | 会话的上下文——排队的工作、job、子智能体、todo、goal |
-| `conversation.status` | `list` | `session` | `view` | 会话的上下文——上下文用量、缓存、速率、审批模式 |
+| `conversation.status` | `list` | `session` | `view` | 会话的上下文——它被给出的压力读数，以及任何它没被给出的数字 |
 
 **空的槽什么都不画。** 一份贡献对当前状态无话可说时，它什么都不渲染、也不占位置；没有任何
 贡献的 dock 或状态栏根本不被画出。

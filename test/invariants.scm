@@ -213,7 +213,7 @@
                                 "<hello id=\"" id "\" xmlns=\"" *ns* "\">"
                                 "<result><protocol>0.0.1</protocol>"
                                 "<kind>harness</kind>"
-                                "<versions><release>0.6.0</release>"
+                                "<versions><release>0.5.0</release>"
                                 "<commit>a01e030</commit></versions>"
                                 "<capabilities><item>streaming</item></capabilities>"
                                 "</result></hello>")
@@ -227,7 +227,7 @@
                  (equal? (assoc-ref peer "protocol") "0.0.1")
                  (let ((versions (assoc-ref peer "versions")))
                    (and (pair? versions)
-                        (equal? (assoc-ref versions "release") "0.6.0")
+                        (equal? (assoc-ref versions "release") "0.5.0")
                         (equal? (assoc-ref versions "commit") "a01e030")))))))
 
 ;; webui.md §Settings show the deployment's configuration: the settings surface reaches the

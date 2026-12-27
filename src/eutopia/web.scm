@@ -24,6 +24,7 @@
   #:use-module (sxml simple)
   #:use-module (json)
   #:export (web-handle-request web-http-response web-parse-request
+            cookie-token session-cookie-header
             make-web-state web-state-handler
             web-last-seen web-subscribers web-state-input web-state-output
             web-state-peer
@@ -583,7 +584,21 @@ the attach returns: `items`, `cursor`, `has_more`, `seq`."
                               (assoc-ref params "answer"))
           (values 200 '() (scm->json-string (json-output (list (cons "sent" #t))))))
          (else
-          (values 200 '() (scm->json-string (json-output (web-json-call state call params))))))))
+          ;; The harness answers the token a login issued (protocol.md §Admission). The
+          ;; interface server stores it in an HttpOnly cookie and does not hand it to the
+          ;; surface's script: the browser then presents it on the next connection, and
+          ;; `serve-tab` forwards it back for the harness to honour or refuse.
+          ;;
+          ;; A login the harness refused arrives as { error: … }, not as a token, and sets
+          ;; no cookie: a failed login leaves the browser exactly as it was.
+          (let ((answer (web-json-call state call params)))
+            (if (and (equal? call "access-login")
+                     (string? answer)
+                     (not (string-null? answer)))
+                (begin
+                  (values 200 (list (cons "Set-Cookie" (session-cookie-header answer)))
+                          (scm->json-string (json-output answer))))
+                (values 200 '() (scm->json-string (json-output answer)))))))))
      ((and (string=? method "GET") (string=? path "/api/sessions"))
       (values 200 '() (scm->json-string (json-output (web-session-list state)))))
      ;; The interface's own files: the page at `/`, and every file the interface ships.
@@ -685,6 +700,28 @@ the attach returns: `items`, `cursor`, `has_more`, `seq`."
                (assoc-ref (web-state-tabs state)
                           (string-trim-both (substring key (+ 1 (string-index key #\:)))))))))
 
+;; The browser session: the harness issues a token when an account is admitted
+;; (protocol.md §Admission), and the interface server keeps it in an HttpOnly cookie. A
+;; reload is a new socket connection with no login behind it; the cookie is what lets the
+;; interface resume the account on the new connection instead of asking for the password.
+(define *session-cookie* "eutopia_session")
+
+(define (cookie-token headers)
+  "The session token in HEADERS' Cookie line, or #f when there is none."
+  (let ((line (find (lambda (h) (string-prefix-ci? "Cookie:" h)) headers)))
+    (and line
+         (let loop ((parts (string-split (string-trim-both (substring line (+ 1 (string-index line #\:)))) #\;)))
+           (if (null? parts)
+               #f
+               (let ((pair (string-trim-both (car parts))))
+                 (if (string-prefix? (string-append *session-cookie* "=") pair)
+                     (string-trim-both (substring pair (+ 1 (string-length *session-cookie*))))
+                     (loop (cdr parts)))))))))
+
+(define (session-cookie-header token)
+  "A Set-Cookie that stores TOKEN for this origin only."
+  (format #f "~a=~a; Path=/; HttpOnly; Secure; SameSite=Strict" *session-cookie* token))
+
 (define* (web-handle-connection state p #:optional connect-tab)
   "Serve one accepted connection. A held event stream blocks only this thread: the accept
 loop goes on, so a tab's stream never stops another tab's requests."
@@ -717,14 +754,25 @@ loop goes on, so a tab's stream never stops another tab's requests."
         (force-output p))
       (read-line p)
       (web-unsubscribe! state sid sub)))
-  (define (serve-tab)
+  (define (serve-tab req-headers)
     (let* ((client (connect-tab)) (handle (fresh-tab-handle))
            (socket (web-state-input client)))
       (dynamic-wind
         (lambda ()
           (with-mutex (web-state-lock state)
             (set-web-state-tabs! state (acons handle client (web-state-tabs state)))))
-        (lambda () (hold-events client #f handle))
+        (lambda ()
+          ;; A token in the cookie resumes the account this tab belongs to, before the
+          ;; browser can send a request on it. The interface server holds the cookie and
+          ;; forwards the token; the harness holds the decision and answers what it means,
+          ;; so a token the harness no longer honours leaves the tab unauthenticated
+          ;; rather than trusted.
+          (let ((token (cookie-token req-headers)))
+            (when token
+              (catch #t
+                (lambda () (web-call client "access-resume" (list (cons "token" token))))
+                (lambda (k . a) #f))))
+          (hold-events client #f handle))
         (lambda ()
           (with-mutex (web-state-lock state)
             (set-web-state-tabs! state
@@ -738,7 +786,7 @@ loop goes on, so a tab's stream never stops another tab's requests."
         (lambda (method path query headers body)
           (cond
            ((and (string=? method "GET") (string=? path "/events"))
-            (if connect-tab (serve-tab)
+            (if connect-tab (serve-tab headers)
                 (hold-events state (and (string-index query #\=)
                                         (substring query (+ 1 (string-index query #\=)))) #f)))
            (else

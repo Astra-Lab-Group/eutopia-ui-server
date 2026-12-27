@@ -417,6 +417,28 @@
             (and state
                  (eq? #t (if (web-state-handler state) #t #f))))))
 
+;;; --- the browser session -----------------------------------------------------
+;;; protocol.md §Admission: a login answers a token, and a later connection resumes with it.
+;;; The interface server keeps the token in an HttpOnly cookie — a reload is a new
+;;; connection, and the cookie is what lets the interface resume the account on it.
+
+(expect "a session token in the cookie is found among the request's headers"
+        (lambda ()
+          (and (equal? (cookie-token (list "Host: h" "Cookie: other=1; eutopia_session=abc123; z=2"))
+                       "abc123")
+               ;; absent when there is no such cookie, and absent when there are no headers
+               (not (cookie-token (list "Cookie: other=1")))
+               (not (cookie-token '())))))
+
+(expect "the cookie is HttpOnly, Secure and same-origin"
+        (lambda ()
+          (let ((header (session-cookie-header "abc123")))
+            (and (string-contains header "eutopia_session=abc123")
+                 (string-contains header "HttpOnly")
+                 (string-contains header "Secure")
+                 (string-contains header "SameSite=Strict")
+                 (string-contains header "Path=/")))))
+
 (format #t "~%passed: ~a  failed: ~a~%"
-        (- 28 failures) failures)
+        (- 30 failures) failures)
 (exit (if (zero? failures) 0 1))

@@ -1,5 +1,6 @@
 site_name: eutopia-ui-server
 site_description: Server-side rendering plus a real-time channel — the browser client for Eutopia.
+site_url: https://astra-lab-group.github.io/eutopia-ui-server/
 repo_url: https://github.com/Astra-Lab-Group/eutopia-ui-server
 
 theme:

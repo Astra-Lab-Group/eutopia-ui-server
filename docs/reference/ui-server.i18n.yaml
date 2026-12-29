@@ -15,24 +15,30 @@
 /4/4:  # Server-side rendering plus a real-time channel › The interface infers no state beyond the stream
   en: 3c277afc3154e069
   zh: 6f33b2e0eb4275a1
-/5/5:  # Server-side rendering plus a real-time channel › One held connection is not a stopped server
+/5/5:  # Server-side rendering plus a real-time channel › It speaks the protocol's own wire
+  en: f38efbafb5431d5e
+  zh: ccf5da662c261929
+/6/6:  # Server-side rendering plus a real-time channel › It serves the interface's own files
+  en: 463d9d3461ea61fd
+  zh: 533391af00c4417e
+/7/7:  # Server-side rendering plus a real-time channel › One held connection is not a stopped server
   en: 4fd4607f8e96e9c2
   zh: e54538c46b9326e6
-/6/6:  # Server-side rendering plus a real-time channel › One tab is one connection
-  en: d9bdd884cc68b345
-  zh: 259945edde877019
-/7/7:  # Server-side rendering plus a real-time channel › A missing capability is a protocol gap
+/8/8:  # Server-side rendering plus a real-time channel › One tab is one connection
+  en: 60bdc642325a38d5
+  zh: 59a8c5de56d591fc
+/9/9:  # Server-side rendering plus a real-time channel › A missing capability is a protocol gap
   en: 9a2cb5daab898b86
   zh: 3ee1d2cd1c0ff4a5
-/8/8:  # Server-side rendering plus a real-time channel › The desktop build shares this code
+/10/10:  # Server-side rendering plus a real-time channel › The desktop build shares this code
   en: 36595ccedf8b94b2
   zh: 708ab31f3364a0f8
-/9/9:  # Server-side rendering plus a real-time channel › What this component does not decide
+/11/11:  # Server-side rendering plus a real-time channel › What this component does not decide
   en: 6b3fef1f37ef98bd
   zh: 1dfc4d0e00b28eac
-/10/10:  # Server-side rendering plus a real-time channel › Composition
-  en: 9799f9724c377e9e
-  zh: a78a5e8287320561
-/11/11:  # Server-side rendering plus a real-time channel › The obligation it carries
+/12/12:  # Server-side rendering plus a real-time channel › Composition
+  en: 1245c1bd0c55aad8
+  zh: ee72574c108ec6ff
+/13/13:  # Server-side rendering plus a real-time channel › The obligation it carries
   en: eab193330125b61e
   zh: a67d2be056e4abe0

@@ -115,15 +115,50 @@ features contribute to those. Depth is a page's own decision.
 **A page names its entry where the surface lists views.** `sidebar.panellist` is the list a
 sidebar draws; a `main` key has a row there, and choosing the row selects the page.
 
+## The window around the conversation
+
+**The window is a frame with a top bar, a left rail, a centre and an optional right rail.** Each
+edge is a slot, so a feature contributes to the frame rather than being hard-coded into it.
+
+| Slot | Cardinality | Scope | Kind | Data |
+|:--|:--|:--|:--|:--|
+| `topbar.aux` | `list` | `root` | `action` | the surface's context |
+| `sidebar.rail.top` | `list` | `root` | `action` | the surface's context — the management entries |
+| `sidebar.rail.bottom` | `list` | `root` | `action` | the surface's context — settings and the connection facts |
+| `sidebar.right.tab` | `keyed` | `session-maybe` | `view` | the session's context — a panel on the right rail |
+| `conversation.view` | `list` | `session` | `view` | the session's context — a view of the session |
+
+**`conversation.view` is the session's view ring.** A view is a contribution: the conversation is
+one, a trajectory ledger and an audit view are others. The view tab bar is drawn only while two
+or more views are available; a session remembers the view it was left on.
+
+**Around the composer are two more slot lists.** Above it, the dock the reader sees the session's
+active work in; below it, the status bar:
+
+| Slot | Cardinality | Scope | Kind | Data |
+|:--|:--|:--|:--|:--|
+| `conversation.dock` | `list` | `session` | `view` | the session's context — queued work, jobs, subagents, todo, goal |
+| `conversation.status` | `list` | `session` | `view` | the session's context — the pressure reading it was given, and no figure it was not |
+
+**An empty slot draws nothing.** A contribution that has nothing to say for the current state
+renders nothing and occupies no space; a dock or a status bar with no contributions is not drawn
+at all.
+
+**Every slot's data is the protocol's or the interface's own.** A contribution that would need
+something else is asking for a protocol change, not for a second data path.
+
 ## Settings are sections of one list
 
 **`settings.section` is a list, root-scoped.** Each section is a `form`-kind contribution over one
 namespace of configuration: a general section, a models section, a section per plugin that
 owns settings.
 
-**A section reads and writes through the configuration, not through a protocol call.** Settings
-are the deployment's own document; the surface edits it as data and does not invent a second
-store for it.
+**A section's deployment fields read and write through the configuration contract.**
+`config/describe` and `config/set`, defined in the core repository's Configuration
+document, are the one place the deployment's own document is read or changed; the section
+asks the interface server's proxy of those methods and invents no second store for them.
+Interface settings — theme, view state, renderer preference — are the interface server's
+own, and are not deployment configuration.
 
 ## What this contract does not do
 

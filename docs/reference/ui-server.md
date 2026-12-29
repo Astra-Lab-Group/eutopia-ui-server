@@ -46,6 +46,37 @@ having said it is a claim about the harness that nobody made.
 **What the server derives from the stream is a projection, not an invention.** A status dot —
 working, needs-input, unread — is computed from what arrived; a state nothing said is a guess.
 
+## It speaks the protocol's own wire
+
+**The harness connection is one XML document per message.** The method's name is the element,
+`id` the only attribute, every parameter and result field a child element — the transport
+[Protocol](https://github.com/Astra-Lab-Group/eutopia/blob/master/docs/reference/protocol.md)
+fixes. The server writes a request document and answers the reply carrying the same `id`;
+the browser's routes speak JSON to the browser and XML to the harness, never the reverse.
+
+**A connection starts with `hello`.** The first call on the connection sends it — the wire's
+version, the kind `ui-server`, the capability set — and the server's own `hello` is what makes
+the connection usable: a method sent before it is refused as a protocol error.
+
+**A notification names the session it is about.** A `session-update` is handed to the
+subscribers of the session its `session` child names; where it names none, to all of them. A
+`session-request` is the same shape and reaches the same subscribers.
+
+## It serves the interface's own files
+
+**The server hands the browser the interface's built files: the page, its script and its
+stylesheet.** A directory is named at start; `GET /` answers its `index.html`, and every
+other `GET` for a file under it answers that file with a media type from its extension. A
+path is resolved inside the root and never outside it — a request for `../` is refused, not
+followed.
+
+**The interface's files and the protocol's routes are one origin.** The page is served at
+`/` and the routes at `/api/...` and `/events`, so a browser calls its own origin and names
+no harness address (webui.md §The interface talks to the interface server only).
+
+**A file that is not there answers 404, not the page.** A missing script is a 404; the page
+itself is only answered for the paths that mean "the page".
+
 ## One held connection is not a stopped server
 
 **A streaming connection must not block the others.** One tab's event stream is held open for
@@ -64,6 +95,13 @@ the turn, the other observes, and a refusal names the holder.
 **The server keeps the interface's own state** — the tab table, where the user last read, an
 unread count. That is the user's view, not the harness's state, and it is the one thing the
 server stores.
+
+**The handshake's answer is kept as what this connection reached.** A connection's `hello`
+carries the harness's own statement about itself — its program version and the commit behind
+it (protocol.md §Handshake) — and the server keeps that answer and serves it at
+`GET /api/peer`. It is the peer's statement, not a value the server supplies: a field the
+harness did not state is absent, so the surface shows it did not say rather than a version
+nobody claimed.
 
 ## A missing capability is a protocol gap
 
@@ -95,7 +133,25 @@ the user chose.
 ## Composition
 
 `web` is named in the composition alongside the instance it talks to, so a deployment
-reached only through a command line or a protocol surface carries no interface server.
+reached only through a command line or a protocol surface carries no interface server. The
+`web` profile names the interface server as the GUI's adapter — **a separate process**, not
+a component loaded into the harness — and a `(serve web)` clause on the harness side: the
+protocol surface the interface server connects to.
+
+**The adapter starts one child harness.** Its standard streams coordinate start-up and
+shutdown. The harness listens on a private Unix socket. Each tab opens an event stream;
+the server binds it to a fresh direct connection and returns a transient routing handle.
+The tab sends the handle in the `X-Eutopia-Tab` header on API calls, never in a URL.
+The handle is not a harness credential or a claim. Closing the stream invalidates it and
+closes the socket. Reconnection requires a fresh attachment. A `session/request-settled`
+event removes only the card for that request. `port` and `assets` configure HTTP and files.
+
+**It is the protocol-direct client, as an ACP client is protocol-acp's.** The harness holds
+the protocol surfaces — protocol-acp, protocol-a2a, protocol-direct — and the caller is
+outside each: an ACP client for one, another agent for the next, the interface server for
+protocol-direct. The interface server turns that protocol into what a GUI can read
+(HTTP + SSE). A browser tab or a native shell is a client of the interface server and
+never speaks to the harness directly.
 
 ## The obligation it carries
 

@@ -35,6 +35,12 @@ way a command-line client does.
 **A cache is a second source of truth.** Two sources of truth disagree, and the one the
 user is looking at is not necessarily the one the harness holds.
 
+**The process speaks UTF-8 whatever the environment says.** A port's encoding is fixed when
+it is opened, and Guile takes it from the locale the process started with; a service manager
+that passes no `LANG` leaves the process on `ANSI_X3.4-1968`, and every character above
+U+007F becomes `?` before anything reads it back. The adapter sets a UTF-8 locale itself at
+start-up rather than trusting whoever started it.
+
 ## The interface infers no state beyond the stream
 
 It displays what the harness pushes. A "thinking" indicator the interface invents is not

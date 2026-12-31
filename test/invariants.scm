@@ -13,6 +13,7 @@
              (srfi srfi-64)
              (ice-9 textual-ports)
              (rnrs bytevectors)
+             (rnrs io ports)
              (eutopia web)
              (eutopia web-adapter))
 
@@ -439,6 +440,35 @@
                  (string-contains header "SameSite=Strict")
                  (string-contains header "Path=/")))))
 
+;;; --- text the harness holds --------------------------------------------------
+;;; The wire is UTF-8 and a session file is UTF-8, so a process whose environment names no
+;;; locale must still write UTF-8: Guile takes a port's encoding from the locale at the
+;;; moment the port is opened, and a process on `ANSI_X3.4-1968` turns every non-ASCII
+;;; character into `?` — the text is gone before anything reads it back. The adapter puts
+;;; the process on a UTF-8 locale itself rather than trusting whoever started it.
+
+(expect "the adapter sets a UTF-8 locale, whatever the environment said"
+        (lambda ()
+          (web-adapter-set-locale!)
+          (let* ((path (string-append (or (getenv "TMPDIR") "/tmp")
+                                      "/eutopia-utf8-probe.txt"))
+                 (port (open-output-file path))
+                 (enc (port-encoding port))
+                 (text (string (integer->char #x4e2d) (integer->char #x6587))))
+            (display text port)
+            (close-port port)
+            ;; Read the octets back with the port in binary mode: the encoding the write
+            ;; used is what the bytes show, not what the read decodes.
+            (let* ((in (open-input-file path #:binary #t))
+                   (bytes (let loop ((acc '()))
+                            (let ((b (get-u8 in)))
+                              (if (eof-object? b) (reverse acc)
+                                  (loop (cons b acc)))))))
+              (close-port in)
+              (and (equal? enc "UTF-8")
+                   ;; 中文 is three bytes each: e4 b8 ad e6 96 87
+                   (equal? bytes '(#xe4 #xb8 #xad #xe6 #x96 #x87)))))))
+
 (format #t "~%passed: ~a  failed: ~a~%"
-        (- 30 failures) failures)
+        (- 31 failures) failures)
 (exit (if (zero? failures) 0 1))

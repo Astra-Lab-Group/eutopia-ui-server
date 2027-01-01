@@ -27,7 +27,7 @@
             cookie-token session-cookie-header
             make-web-state web-state-handler
             web-last-seen web-subscribers web-state-input web-state-output
-            web-state-peer
+            web-state-peer server-versions
             web-subscribe! web-unsubscribe! web-dispatch-notification
             web-routes web-serve web-server web-handle-connection
             web-session-list web-session-prompt web-session-attach
@@ -286,6 +286,28 @@ converted the same way.
 ;;; absent, so a surface shows it did not say.
 (define (web-state-peer state)
   (or (web-state-peer0 state) '()))
+
+;;; protocol.md §Handshake: a hello carries the program version of the build behind it, so a
+;;; surface can tell the reader what it reached without asking anything else (webui.md
+;;; §Version and connection facts). The harness states its own in the hello this connection
+;;; keeps; the interface server states its own the same way — from the environment the build
+;;; put it in, never hard-coded in the source, because a tree claiming a release it is not
+;;; would be a claim nobody made. A value nothing supplied stays absent: the surface then
+;;; shows this build did not say, which is a different fact from an empty version.
+(define (build-environment name)
+  (let ((value (getenv name)))
+    (and value (not (string=? value "")) value)))
+
+(define (server-versions)
+  "What this build states about itself, as the `server` element `/api/peer` answers with.
+   #f when the build supplied no version — absent, not empty."
+  (let* ((release (build-environment "EUTOPIA_RELEASE"))
+         (commit (build-environment "EUTOPIA_COMMIT"))
+         (dirty (build-environment "EUTOPIA_DIRTY"))
+         (fields (append (if release (list (cons "release" release)) '())
+                         (if commit (list (cons "commit" commit)) '())
+                         (if dirty (list (cons "dirty" dirty)) '()))))
+    (and (pair? fields) fields)))
 
 (define* (make-web-state in out #:optional (assets #f))
   "A web state over a harness connection. ASSETS is the directory the interface's built files
@@ -564,10 +586,17 @@ the attach returns: `items`, `cursor`, `has_more`, `seq`."
      ((and (string=? method "GET") (string=? path "/api/last-seen"))
       (values 200 '() (scm->json-string (json-output (web-state-last-seen state)))))
      ;; What this connection reached: the harness's own hello, kept when the handshake was
-     ;; made (protocol.md §Handshake). A surface shows what the peer stated and nothing it
-     ;; did not — a build that supplied no version answers no version, not an empty one.
+     ;; made (protocol.md §Handshake), and this build's own statement about itself under
+     ;; `server` — two statements, each under its own key, neither filling in the other. A
+     ;; field the harness did not state stays absent, and a build that supplied no version
+     ;; answers no `server`, not an empty one.
      ((and (string=? method "GET") (string=? path "/api/peer"))
-      (values 200 '() (scm->json-string (json-output (web-state-peer state)))))
+      (let* ((peer (web-state-peer state))
+             (server (server-versions)))
+        (values 200 '() (scm->json-string
+                         (json-output (if server
+                                          (append peer (list (cons "server" server)))
+                                          peer))))))
      ;; The protocol, proxied: the browser names a method and its params.
      ((and (string=? method "POST") (string=? path "/api/rpc"))
       (let* ((doc (json-string->scm body))

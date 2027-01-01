@@ -109,6 +109,15 @@ it (protocol.md §Handshake) — and the server keeps that answer and serves it 
 harness did not state is absent, so the surface shows it did not say rather than a version
 nobody claimed.
 
+**The same answer carries what this build states about itself, under `server`.** A surface
+shows four versions — the harness's, the interface server's, the shell's, and the WebUI
+build's (webui.md §Version and connection facts) — and only the harness's came through the
+handshake. The interface server reads its own from the environment the build put it in
+(`EUTOPIA_RELEASE`, `EUTOPIA_COMMIT`), never from a value hard-coded in the source: a tree
+claiming a release it is not would be a claim nobody made. A build that supplied nothing has
+no `server` field at all — absent, not empty, so the surface can tell "did not say" from
+"said nothing".
+
 ## A missing capability is a protocol gap
 
 An interface that needs something the protocol does not carry has two routes:

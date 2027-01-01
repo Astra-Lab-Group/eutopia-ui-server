@@ -14,10 +14,26 @@
              (ice-9 textual-ports)
              (rnrs bytevectors)
              (rnrs io ports)
+             (json)
              (eutopia web)
              (eutopia web-adapter))
 
 (define failures 0)
+(define (restore-env name value)
+  "Put NAME back the way a test found it: a value it had, or unset when it had none."
+  (if value (setenv name value) (unsetenv name)))
+
+(define (with-env bindings thunk)
+  "Run THUNK with BINDINGS ((name . value) ...) in force, then put every name back the way
+   it was found. A value of #f unsets the name: a build that supplied no version is the case
+   these tests are about, so the absence has to be real rather than an empty string."
+  (let ((saved (map (lambda (b) (cons (car b) (getenv (car b)))) bindings)))
+    (dynamic-wind
+      (lambda () (for-each (lambda (b) (if (cdr b) (setenv (car b) (cdr b))
+                                           (unsetenv (car b))))
+                           bindings))
+      thunk
+      (lambda () (for-each (lambda (p) (restore-env (car p) (cdr p))) saved)))))
 (define (check-that who ok)
   (if ok
       (format #t "ok   ~a~%" who)
@@ -469,6 +485,48 @@
                    ;; 中文 is three bytes each: e4 b8 ad e6 96 87
                    (equal? bytes '(#xe4 #xb8 #xad #xe6 #x96 #x87)))))))
 
+;;; --- the server's own version -----------------------------------------------
+;;; webui.md §Version and connection facts: four versions exist and are shown, one of them
+;;; the interface server's. The harness states its own in the hello this connection keeps;
+;;; the interface server states its own from the environment the build put it in — a field
+;;; nothing supplied stays absent, so the surface shows it did not say rather than an
+;;; empty version.
+
+(expect "the server states its own build version at /api/peer"
+        (lambda ()
+          (with-env '(("EUTOPIA_RELEASE" . "0.6.4")
+                      ("EUTOPIA_COMMIT" . "abc1234")
+                      ("EUTOPIA_DIRTY" . #f))
+            (lambda ()
+              (let* ((state (state-with-reply ""))
+                     (handler (web-state-handler state)))
+                (call-with-values
+                    (lambda () (handler "GET" "/api/peer" "" ""))
+                  (lambda (status headers body)
+                    (let* ((peer (json-string->scm body))
+                           ;; guile-json reads an object as a list of key/value pairs, so the
+                           ;; fields are read one at a time rather than compared as a whole.
+                           (server (assoc-ref peer "server")))
+                      (and (= status 200)
+                           (equal? (assoc-ref server "release") "0.6.4")
+                           (equal? (assoc-ref server "commit") "abc1234")
+                           ;; a field nothing supplied stays absent, not empty
+                           (not (assoc "dirty" server)))))))))))
+
+(expect "a build that supplied no version answers no server field, not an empty one"
+        (lambda ()
+          (with-env '(("EUTOPIA_RELEASE" . #f)
+                      ("EUTOPIA_COMMIT" . #f)
+                      ("EUTOPIA_DIRTY" . #f))
+            (lambda ()
+              (and (not (server-versions))
+                   (let* ((state (state-with-reply ""))
+                          (handler (web-state-handler state)))
+                     (call-with-values
+                         (lambda () (handler "GET" "/api/peer" "" ""))
+                       (lambda (status headers body)
+                         (not (assoc "server" (json-string->scm body)))))))))))
+
 (format #t "~%passed: ~a  failed: ~a~%"
-        (- 31 failures) failures)
+        (- 36 failures) failures)
 (exit (if (zero? failures) 0 1))
